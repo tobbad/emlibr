@@ -610,6 +610,17 @@ impl<const POOL: usize> SerialCore<POOL> {
         }
     }
 
+    /// Wie [`scan`](Self::scan), aber ohne `"Key applied"`-Meldung: liefert
+    /// das Label der zuletzt per Zahl weitergeschalteten Taste.
+    pub fn take_key(&mut self) -> Option<u8> {
+        let k = self.pending.take()?;
+        if k.ok {
+            self.state.label(k.idx as usize)
+        } else {
+            None
+        }
+    }
+
     /// Setzt Ein-/Ausgabepuffer und State zurück (`serial_reset`).
     pub fn reset(&mut self) {
         self.collect.reset();
@@ -846,6 +857,16 @@ mod tests {
         writeln!(s, "abc").unwrap();
         assert!(!s.tx_pending());
         assert_eq!(s.byte_per_second(), 3 + 5);
+    }
+
+    #[test]
+    fn take_key_is_silent() {
+        let mut s = Core::new(PrintMode::USE_UART);
+        s.rx_event(b"5");
+        assert_eq!(s.take_key(), Some(b'5'));
+        assert_eq!(s.take_key(), None);
+        assert_eq!(s.state().key(5), Ok(KeyState::Blinking));
+        assert!(!s.tx_pending()); // keine Ausgabe
     }
 
     #[test]
