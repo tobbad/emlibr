@@ -42,20 +42,22 @@ pub struct BufferPool<const N: usize, const CNT: usize> {
 }
 
 impl<const N: usize, const CNT: usize> BufferPool<N, CNT> {
-    /// Neuer Pool (`buffer_pool_new`).
+    /// Neuer Pool (`buffer_pool_new`). `const`, damit er in einer `static` liegen kann.
     ///
     /// * `line_type`: Speicherorganisation jedes einzelnen Puffers.
     /// * `kind`: Vergabestrategie des Pools.
-    pub fn new(line_type: BufferType, kind: BufferType) -> Self {
+    pub const fn new(line_type: BufferType, kind: BufferType) -> Self {
         assert!(
             CNT > 0 && CNT <= u8::MAX as usize,
             "BufferPool: 0 < CNT <= 255"
         );
-        let buffers = core::array::from_fn(|i| {
-            let mut b = Buffer::new(line_type);
-            b.set_id(i as u8);
-            b
-        });
+        let mut buffers = [const { Buffer::<N>::new(BufferType::Linear) }; CNT];
+        let mut i = 0;
+        while i < CNT {
+            buffers[i] = Buffer::new(line_type);
+            buffers[i].set_id(i as u8);
+            i += 1;
+        }
         Self {
             buffers,
             kind,

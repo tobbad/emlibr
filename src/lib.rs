@@ -16,6 +16,7 @@
 //! | [`gpio`]     | `_gpio.h`, `gpio_port.h`   | `LedPin`, `LedPort`                  |
 //! | [`stateled`] | `stateled.h`               | LED-Zeile zur Anzeige eines `State`  |
 //! | [`xpad`]     | `xpad.h`, `keyboard.h`     | Tastenmatrix, 8-Tasten-Pad           |
+//! | [`serial`]   | `wire/serial.h`            | Konsole, `sprintln!` (printf)        |
 //!
 //! Weitere hardwarenahe Funktionen sind hinter Features versteckt:
 //!
@@ -46,6 +47,7 @@ pub mod common;
 #[cfg(feature = "stm32l476rg")]
 pub mod defaults;
 pub mod gpio;
+pub mod serial;
 pub mod state;
 pub mod stateled;
 pub mod xpad;

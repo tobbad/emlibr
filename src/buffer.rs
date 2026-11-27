@@ -162,7 +162,7 @@ impl<const N: usize> Buffer<N> {
     }
 
     /// Setzt die Kennung.
-    pub fn set_id(&mut self, id: u8) {
+    pub const fn set_id(&mut self, id: u8) {
         self.id = id;
     }
 
@@ -243,6 +243,19 @@ impl<const N: usize> Buffer<N> {
         self.used += data.len();
         self.state = BufferState::Used;
         Ok(())
+    }
+
+    /// Entfernt das zuletzt angehängte Byte (z.B. für Backspace).
+    pub fn pop(&mut self) -> Option<u8> {
+        if self.used == 0 {
+            return None;
+        }
+        let c = self.mem[(self.first + self.used - 1) % N];
+        self.used -= 1;
+        if self.used == 0 {
+            self.state = BufferState::Ready;
+        }
+        Some(c)
     }
 
     /// Hängt ein einzelnes Byte an (`buffer_add_char`).

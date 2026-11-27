@@ -96,6 +96,8 @@ pub enum KeyboardType {
     XScan,
     /// Direkt angeschlossene Tasten.
     EightKey,
+    /// Eingabe über das serielle Terminal (`serial::SerialCore`).
+    Terminal,
 }
 
 /// Gemeinsame Schnittstelle aller Tastaturen (`kybd_t`).
