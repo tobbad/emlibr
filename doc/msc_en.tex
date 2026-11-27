@@ -1,0 +1,76 @@
+\subsection{msc and usb}\label{msc}\index{MSC}\index{RamDisk}\index{MscClass}
+In the C project tinyUSB provides a composite device of CDC (console) and
+MSC (drive). In Rust embassy-usb \cite{embassy} takes the role of tinyUSB:
+enumeration, descriptors, composite devices and the CDC-ACM class. A mass
+storage class is missing there; emlibr adds it in two modules:
+\begin{itemize}
+\item \verb|msc| (always available, tested on the host): block device, RAM
+  disk with FAT12 formatting, SCSI commands and the wrappers of the
+  Bulk-Only Transport (BOT).
+\item \verb|usb| (feature \verb|usb|): \verb|MscClass| for embassy-usb which
+  receives the CBW, handles the data phase and sends the CSW.
+\end{itemize}
+
+\subsubsection*{Block device and RAM disk}
+\begin{listing}
+\begin{minted}{rust}
+pub const BLOCK_SIZE: usize = 512;
+pub trait BlockDevice {
+    fn block_count(&self) -> u32;
+    fn read_block(&mut self, lba: u32, buf: &mut [u8; 512]) -> EmResult;
+    fn write_block(&mut self, lba: u32, buf: &[u8; 512]) -> EmResult;
+    fn is_writable(&self) -> bool { true }
+    fn is_ready(&self) -> bool { true }
+}
+\end{minted}
+\caption{Trait \texttt{BlockDevice}}
+\label{block_device}
+\end{listing}
+
+\verb|BlockDevice| corresponds to the callbacks \verb|tud_msc_capacity_cb|,
+\verb|tud_msc_read10_cb| and \verb|tud_msc_write10_cb|. In the C project the
+medium is the M95P16 flash; the demo uses a \verb|RamDisk<B>| with \verb|B|
+blocks. \verb|format_fat12(label, files)| creates a FAT12 file system on it
+(one sector per cluster, two FATs, 16 root directory entries) and writes the
+given files in 8.3 format. The result passes \verb|fsck.fat|.
+
+\subsubsection*{SCSI and Bulk-Only Transport}
+\verb|Scsi<D>| evaluates the command blocks and returns the data phase:
+\verb|DataPhase::None|, \verb|In(n)| (short response in the buffer),
+\verb|Read{lba, blocks}| or \verb|Write{lba, blocks}|. Supported are TEST
+UNIT READY, REQUEST SENSE, INQUIRY, MODE SENSE(6/10), PREVENT ALLOW MEDIUM
+REMOVAL, START STOP UNIT (eject), READ FORMAT CAPACITIES, READ CAPACITY(10),
+READ(10), WRITE(10), VERIFY(10) and SYNCHRONIZE CACHE. Errors set sense data
+(e.g.\ ILLEGAL REQUEST, LBA out of range, MEDIUM NOT PRESENT, DATA PROTECT)
+which the host fetches with REQUEST SENSE. \verb|Cbw::parse| and \verb|csw()|
+build the 31 and 13 byte BOT wrappers.
+
+\subsubsection*{MscClass (feature usb)}
+\begin{listing}
+\begin{minted}{rust}
+let mut builder = Builder::new(driver, config, cfg, bos, msos, ctrl);
+let cdc = CdcAcmClass::new(&mut builder, cdc_state, 64); // console
+let mut msc = MscClass::new(&mut builder, msc_state, 64); // drive
+let usb = builder.build();
+// separate task:
+disk.format_fat12("EMLIBR", &[("README.TXT", b"Hello")])?;
+msc.run(&mut Scsi::new(disk, "emlibr", "RAM Disk")).await;
+\end{minted}
+\caption{Composite device of CDC and MSC}
+\label{msc_example}
+\end{listing}
+
+\verb|MscClass::new| adds a function with class 0x08 (mass storage),
+subclass 0x06 (SCSI) and protocol 0x50 (BOT) with two bulk endpoints and
+answers the class requests \emph{Get Max LUN} and \emph{Bulk-Only Reset}.
+\verb|run| serves the drive forever.
+
+\subsubsection*{Differences to emLibC}
+\begin{itemize}
+\item In C tinyUSB handles SCSI and BOT; here both are part of emlibr.
+\item The medium is a trait instead of the fixed M95P16 flash.
+\item Accesses are synchronous (C: asynchronous via QSPI DMA).
+\item embassy-usb cannot stall bulk endpoints on demand. Errors are
+  therefore reported with a short packet and the residue in the CSW, which
+  the BOT specification also allows.
+\end{itemize}

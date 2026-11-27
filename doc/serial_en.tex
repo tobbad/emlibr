@@ -23,7 +23,7 @@ PrintMode::ONE_SHOT                 // 0x008
 PrintMode::USE_UART                 // 0x010  otherwise nothing is sent
 PrintMode::USE_DMA_RX               // 0x020  informative
 PrintMode::USE_DMA_TX               // 0x040  informative
-PrintMode::USE_USB                  // 0x080  (not supported)
+PrintMode::USE_USB                  // 0x080  additionally USB CDC
 PrintMode::MEASURE_BYTE_PER_SECONDS // 0x100  count only, do not send
 \end{minted}
 \caption{Output modes \texttt{PrintMode}}
@@ -110,6 +110,17 @@ async fn serial_rx(mut rx: UartRx<'static, Async>) {
 \label{serial_glue}
 \end{listing}
 
+\subsubsection*{Output via USB}
+With \verb|USE_USB| every line additionally goes into a ring buffer
+(\verb|USB_TX_BUFFER_SIZE| $= 512$ bytes) which the USB binding (CDC-ACM,
+section \ref{msc}) drains packet by packet with \verb|usb_take(&mut pkt)|
+(\verb|tud_cdc_write|). \verb|set_usb_notify(fn())| wakes the transmit task,
+\verb|usb_set_connected(dtr)| reports a connected terminal
+(\verb|tud_cdc_connected|). Without a terminal or with a full buffer the
+bytes are dropped and counted in \verb|usb_dropped()| (\verb|usb_drop_cnt|).
+Data received via USB is passed to \verb|rx_event| like UART data
+(\verb|tud_cdc_rx_cb|).
+
 \subsubsection*{Receiving and the terminal as keyboard}
 Without line mode every block replaces the last input; with
 \verb|set_line_mode(true)| characters are collected until CR/LF, backspace
@@ -129,7 +140,8 @@ is converted to lower case. If it is a number $n$ and the state is not
 \subsubsection*{Differences to emLibC}
 \begin{itemize}
 \item The UART driver is not part of the library.
-\item USB (tinyUSB) is not supported.
+\item USB runs on embassy-usb instead of tinyUSB and a ring buffer instead
+  of \verb|tud_cdc_write| with a retry loop in \verb|_write|.
 \item Lines that are too long are cut and marked with \verb|"?\r\n"|.
 \item \verb|'\n'| becomes \verb|"\r\n"| when sent.
 \item Without line mode every block replaces the last input (C appended but

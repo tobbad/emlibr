@@ -15,7 +15,7 @@ VIEWER   ?= xdg-open
 FLAGS    := -shell-escape -interaction=nonstopmode -halt-on-error -file-line-error
 
 COMMON   := ol-softwaremanual.cls biblio/database.bib $(wildcard pic/*)
-MODULES  := intro common cycle buffer buffer_pool state gpio stateled xpad serial defaults demo
+MODULES  := intro common cycle buffer buffer_pool state gpio stateled xpad serial msc defaults demo
 SRC_DE   := main.tex emlibr.tex $(addsuffix .tex,$(MODULES))
 SRC_EN   := main_en.tex emlibr_en.tex $(addsuffix _en.tex,$(MODULES))
 

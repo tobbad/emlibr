@@ -43,7 +43,8 @@ Module & emLibC & Content \\
 \verb|gpio|        & \verb|gpio_port.h|           & \verb|LedPin|, \verb|LedPort| \\
 \verb|stateled|    & \verb|stateled.h|            & LED line showing a \verb|State| \\
 \verb|xpad|        & \verb|xpad.h|, \verb|keyboard.h| & Key matrix, 8-key pad \\
-\verb|serial|      & \verb|wire/serial.h|         & Console, \verb|sprintln!| \\
+\verb|serial|      & \verb|wire/serial.h|         & Console, \verb|sprintln!|, USB CDC \\
+\verb|msc|, \verb|usb| & tinyUSB MSC, \verb|msc_disc.c| & Mass storage, RAM disk, FAT12 \\
 \verb|defaults|    & default pins                 & Devices for the STM32L476RG \\
 \bottomrule
 \end{tabular}
@@ -58,6 +59,7 @@ Feature & Content \\
 \verb|cortex-m|    & \verb|common::in_interrupt()| \\
 \verb|stm32l4|     & \verb|common::board_get_unique_id()| \\
 \verb|stm32l476rg| & Module \verb|defaults| (embassy-stm32), includes both of the above \\
+\verb|usb|         & Module \verb|usb|: \verb|MscClass| for embassy-usb \\
 \bottomrule
 \end{tabular}
 \end{center}

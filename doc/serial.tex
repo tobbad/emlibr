@@ -23,7 +23,7 @@ PrintMode::ONE_SHOT                 // 0x008
 PrintMode::USE_UART                 // 0x010  sonst wird nichts gesendet
 PrintMode::USE_DMA_RX               // 0x020  informativ
 PrintMode::USE_DMA_TX               // 0x040  informativ
-PrintMode::USE_USB                  // 0x080  (nicht unterstützt)
+PrintMode::USE_USB                  // 0x080  zusätzlich USB-CDC
 PrintMode::MEASURE_BYTE_PER_SECONDS // 0x100  nur zählen, nicht senden
 \end{minted}
 \caption{Ausgabe-Betriebsarten \texttt{PrintMode}}
@@ -114,6 +114,17 @@ async fn serial_rx(mut rx: UartRx<'static, Async>) {
 \label{serial_glue}
 \end{listing}
 
+\subsubsection*{Ausgabe über USB}
+Mit \verb|USE_USB| geht jede Zeile zusätzlich in einen Ringpuffer
+(\verb|USB_TX_BUFFER_SIZE| $= 512$ Byte), den die USB-Anbindung (CDC-ACM,
+Abschnitt \ref{msc}) paketweise mit \verb|usb_take(&mut pkt)| leert
+(\verb|tud_cdc_write|). \verb|set_usb_notify(fn())| weckt den Sende-Task,
+\verb|usb_set_connected(dtr)| meldet ein verbundenes Terminal
+(\verb|tud_cdc_connected|). Ohne Terminal oder bei vollem Puffer werden die
+Bytes verworfen und in \verb|usb_dropped()| gezählt (\verb|usb_drop_cnt|).
+Über USB empfangene Daten werden wie bei der UART an \verb|rx_event|
+übergeben (\verb|tud_cdc_rx_cb|).
+
 \subsubsection*{Empfang und Terminal als Tastatur}
 Ohne Zeilenmodus ersetzt jeder Block die letzte Eingabe; mit
 \verb|set_line_mode(true)| werden Zeichen bis CR/LF gesammelt, Backspace und
@@ -134,7 +145,8 @@ zurück.
 \subsubsection*{Unterschiede zu emLibC}
 \begin{itemize}
 \item Die UART-Ansteuerung ist nicht Teil der Bibliothek.
-\item USB (tinyUSB) wird nicht unterstützt.
+\item USB läuft über embassy-usb statt tinyUSB und einen Ringpuffer statt
+  \verb|tud_cdc_write| mit Wiederholschleife in \verb|_write|.
 \item Zu lange Zeilen werden gekürzt und mit \verb|"?\r\n"| markiert.
 \item \verb|'\n'| wird beim Senden zu \verb|"\r\n"|.
 \item Ohne Zeilenmodus ersetzt jeder Block die letzte Eingabe (C: hängte an,

@@ -19,7 +19,8 @@ Embedded-Rust-Utility-Bibliothek – Rust-Portierung von
 | `stateled` | `stateled.h`             | LED-Zeile zur Anzeige eines `State`       | ✅     |
 | `xpad`     | `xpad.h`, `keyboard.h`   | Tastenmatrix 4×4, 8-Tasten-Pad            | ✅     |
 | `cycle`    | `cycle.h`                | Zeitschlitz-Zyklus, Master/Slave-Sync     | ✅     |
-| `serial`   | `wire/serial.h`          | Konsole: `sprintln!`, Sende-Queue, RX     | ✅     |
+| `serial`   | `wire/serial.h`          | Konsole: `sprintln!`, Sende-Queue, RX, USB | ✅     |
+| `msc`, `usb` | tinyUSB MSC, `msc_disc.c` | Mass Storage (SCSI/BOT), FAT12-RAM-Disk; `usb` hinter Feature | ✅ |
 | `defaults` | Default-Pins             | `def_port!`, `default_xscan_dev!`, …      | ✅     |
 | …          | `_time`, `slip`, `packet`, `i2c`, `spi`, … |                | offen  |
 
