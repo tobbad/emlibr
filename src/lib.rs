@@ -10,6 +10,8 @@
 //! | Modul        | emLibC                     | Inhalt                               |
 //! |--------------|----------------------------|--------------------------------------|
 //! | [`common`]   | `common.h`                 | Fehlertyp, CRC16, Hexdump, Helfer    |
+//! | [`buffer`]   | `buffer.h`                 | Linear-/Ringpuffer `Buffer<N>`       |
+//! | [`buffer_pool`] | `buffer_pool.h`         | Pool `BufferPool<N, CNT>`            |
 //! | [`state`]    | `state.h`                  | Tastenzustände (`State`, `KeyState`) |
 //! | [`gpio`]     | `_gpio.h`, `gpio_port.h`   | `LedPin`, `LedPort`                  |
 //! | [`stateled`] | `stateled.h`               | LED-Zeile zur Anzeige eines `State`  |
@@ -37,6 +39,8 @@
 #[cfg(test)]
 extern crate std;
 
+pub mod buffer;
+pub mod buffer_pool;
 pub mod common;
 pub mod gpio;
 pub mod state;

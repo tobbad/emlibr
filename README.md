@@ -13,10 +13,12 @@ Embedded-Rust-Utility-Bibliothek – Rust-Portierung von
 |------------|--------------------------|-------------------------------------------|--------|
 | `common`   | `common.h`               | Fehlertyp, CRC16, Hexdump, Helfer         | ✅     |
 | `state`    | `state.h`                | Tastenzustände (`State`, `KeyState`)      | ✅     |
+| `buffer`   | `buffer.h`               | Linear-/Ringpuffer `Buffer<N>`            | ✅     |
+| `buffer_pool` | `buffer_pool.h`       | Pufferpool `BufferPool<N, CNT>`           | ✅     |
 | `gpio`     | `_gpio.h`, `gpio_port.h` | `LedPin`, `LedPort`                       | ✅     |
 | `stateled` | `stateled.h`             | LED-Zeile zur Anzeige eines `State`       | ✅     |
 | `xpad`     | `xpad.h`, `keyboard.h`   | Tastenmatrix 4×4, 8-Tasten-Pad            | ✅     |
-| …          | `buffer`, `cycle`, `slip`, `packet`, `serial`, … |                   | offen  |
+| …          | `cycle`, `slip`, `packet`, `serial`, … |                             | offen  |
 
 Das Binärformat von `State` (`State::to_bytes`, 36 Bytes) und dessen CRC sind
 kompatibel zu `state_t` aus emLibC.
