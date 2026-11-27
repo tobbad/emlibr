@@ -73,11 +73,16 @@ sprintln!("Hallo {}", 42);         // "0000001234: Hallo 42\r\n"
 \subsubsection*{Hardware-Anbindung}
 {\sloppy
 \begin{description}
-\item[\texttt{tx\_take(\&mut buf)}] Kopiert die älteste wartende Zeile und
-  markiert sie als \glqq{}wird gesendet\grqq{}; liefert die Länge, 0 wenn
-  nichts wartet (\verb|serial_dma_tx_start|).
-\item[\texttt{tx\_done()} / \texttt{tx\_failed()}] Zeile gesendet bzw.\
-  fehlgeschlagen und verworfen (\verb|HAL_UART_TxCpltCallback|,
+\item[\texttt{tx\_take(\&mut buf)}] Kopiert die ältesten wartenden Zeilen
+  am Stück nach \verb|buf|, so viele hineinpassen, und markiert sie als
+  \glqq{}wird gesendet\grqq{}; liefert die Länge, 0 wenn nichts wartet
+  (\verb|serial_dma_tx_start|). Zeilen werden nie geteilt; nur wenn schon
+  die erste Zeile länger als \verb|buf| ist, wird sie gekürzt. Ein erneuter
+  Aufruf vor \verb|tx_done()| liefert denselben Block. Mit einem grossen
+  Puffer geht so alles Wartende in einem DMA-Transfer hinaus.
+\item[\texttt{tx\_done()} / \texttt{tx\_failed()}] Block gesendet bzw.\
+  fehlgeschlagen und verworfen; \verb|tx_failed()| zählt jede verlorene
+  Zeile in \verb|overflow()| (\verb|HAL_UART_TxCpltCallback|,
   \verb|HAL_UART_ErrorCallback|).
 \item[\texttt{tx\_pending()} / \texttt{tx\_busy()}] Warten Zeilen bzw.\
   wird gerade gesendet.
@@ -90,7 +95,7 @@ sprintln!("Hallo {}", 42);         // "0000001234: Hallo 42\r\n"
 \begin{minted}{rust}
 #[embassy_executor::task]
 async fn serial_tx(mut tx: UartTx<'static, Async>) {
-    let mut buf = [0u8; TX_BUFFER_SIZE];
+    let mut buf = [0u8; 1024];     // mehrere Zeilen pro Transfer
     loop {
         let n = serial::with(|s| s.tx_take(&mut buf));
         if n == 0 { TX_SIGNAL.wait().await; continue; }
@@ -137,6 +142,11 @@ wird in Kleinbuchstaben gewandelt. Ist sie eine Zahl $n$ und der State nicht
 \begin{minted}{text}
 0000001644: Key applied: res=3, propagate=0, isio.state[3]=1
 \end{minted}
+\verb|take_key()| macht dasselbe ohne Meldung, z.B.\ wenn das
+Hauptprogramm den Tastendruck selbst ausgibt. Danach muss der State mit
+\verb|undirty()| freigegeben werden, sonst wird keine weitere Zahl
+übernommen.
+
 \verb|input()| liefert die letzte Eingabe (z.B.\ ein Kommando wie
 \verb|"r"|), \verb|wait_for_number()| wertet sie wie \verb|strtol| aus
 (\verb|serial_waitForNumber|). \verb|reset()| setzt Puffer und State
@@ -152,4 +162,65 @@ zurück.
 \item Ohne Zeilenmodus ersetzt jeder Block die letzte Eingabe (C: hängte an,
   wertete aber ab Pufferanfang aus).
 \item \verb|byte_per_second()| liefert den Zähler (C: immer 0).
+\item \verb|tx_take()| liefert alle wartenden Zeilen am Stück (C: eine
+  Zeile pro DMA-Transfer).
+\item \verb|take_key()| übernimmt eine Taste ohne Meldung (in C nicht
+  vorhanden).
 \end{itemize}
+
+\subsubsection*{Tests}
+Die Host-Tests in \verb|src/serial.rs| benutzen eine Konsole mit 4 Zeilen
+Pool (\verb|SerialCore<4>|) und eine feste Zeitquelle. Die Hilfsfunktion
+\verb|drain()| leert die Sende-Queue wie der Sende-Task und zerlegt die
+Blöcke wieder in Zeilen.
+
+{\sloppy
+\begin{description}
+\item[\texttt{plain\_lines\_get\_crlf}] \verb|'\n'| wird zu \verb|"\r\n"|.
+\item[\texttt{timestamp\_and\_gap}] Zeitstempel und Gap-Index vor jeder Zeile.
+\item[\texttt{long\_line\_is\_truncated}] Zu lange Zeilen enden mit
+  \verb|"?\r\n"|.
+\item[\texttt{partial\_line\_needs\_flush}] Eine Zeile ohne Zeilenende
+  geht erst mit \verb|flush_line()| hinaus.
+\item[\texttt{pool\_full\_counts\_overflow}] Voller Pool verwirft Zeilen
+  und zählt sie in \verb|overflow()|.
+\item[\texttt{tx\_order\_and\_failure}] Mit einem Puffer für genau eine
+  Zeile: Reihenfolge, gleicher Block bis \verb|tx_done()|,
+  \verb|tx_failed()| zählt den Verlust.
+\item[\texttt{tx\_takes\_all\_lines\_at\_once}] Drei Zeilen kommen in
+  einem Block (\verb|"a\r\nb\r\nc\r\n"|); eine während des Sendens
+  geschriebene Zeile folgt im nächsten Block; \verb|tx_failed()| zählt jede
+  Zeile; bei kleinem Puffer gehen nur ganze Zeilen hinaus (2 von 3 in
+  7~Byte).
+\item[\texttt{no\_uart\_or\_measure\_sends\_nothing}] Ohne
+  \verb|USE_UART| bzw.\ mit \verb|MEASURE_BYTE_PER_SECONDS| wird nichts
+  gesendet; im Messmodus zählt \verb|byte_per_second()| die Bytes.
+\item[\texttt{take\_key\_is\_silent}] \verb|take_key()| liefert nach der
+  Eingabe \verb|"5"| einmal das Label \verb|'5'|, schaltet Taste 5 auf
+  \emph{Blinking} und stellt keine Meldung in die Sende-Queue.
+\item[\texttt{rx\_number\_propagates\_key}] Eine Zahl schaltet die Taste
+  weiter, \verb|scan()| meldet \verb|Key applied|; solange der State
+  \emph{dirty} ist, wird keine weitere Zahl übernommen.
+\item[\texttt{rx\_command\_is\_lowercased\_and\_not\_a\_number}]
+  Kommandos werden klein geschrieben (\verb|"R"| $\rightarrow$
+  \verb|"r"|) und schalten keine Taste; \verb|wait_for_number()| liest
+  \verb|" -12x"| als $-12$.
+\item[\texttt{line\_mode\_collects\_until\_cr}] Zeilenmodus sammelt bis
+  CR/LF, Backspace löscht; \verb|"12"| schaltet Taste 12 (Label
+  \verb|'C'|), eine leere Zeile ändert nichts.
+\item[\texttt{usb\_output\_alongside\_uart}] Mit \verb|USE_USB| geht
+  jede Zeile zusätzlich in den USB-Puffer; ohne Terminal wird sie für USB
+  verworfen, die UART bekommt alle Zeilen.
+\item[\texttt{usb\_only\_and\_overflow}] Nur USB, voller Ringpuffer und
+  Trennen zählen in \verb|usb_dropped()|.
+\item[\texttt{global\_printer}] \verb|sprintln!| und \verb|sprint!| über
+  die globale Instanz; beide Zeilen kommen in einem Block.
+\end{description}
+\par}
+
+Ausführen (als Submodul eines Firmware-Projekts mit Ziel
+\verb|thumbv7em-none-eabihf| das Host-Ziel angeben):
+\begin{minted}{text}
+cargo test --lib serial
+cargo test --lib serial --target x86_64-unknown-linux-gnu
+\end{minted}

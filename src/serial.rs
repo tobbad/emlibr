@@ -27,7 +27,8 @@
 //!   der UART an [`rx_event`](SerialCore::rx_event) übergeben.
 //! * **Tastatur** (`serial_dev`): [`SerialCore`] implementiert
 //!   [`Keyboard`]; [`scan`](SerialCore::scan) gibt die Meldung
-//!   `"Key applied: …"` aus dem Hauptprogramm aus.
+//!   `"Key applied: …"` aus dem Hauptprogramm aus,
+//!   [`take_key`](SerialCore::take_key) liefert die Taste ohne Meldung.
 //!
 //! Für `printf`-artige Ausgabe gibt es die globale Instanz [`SERIAL`] und die
 //! Makros [`sprint!`](crate::sprint) / [`sprintln!`](crate::sprintln):

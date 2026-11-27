@@ -71,11 +71,17 @@ sprintln!("Hello {}", 42);         // "0000001234: Hello 42\r\n"
 
 \subsubsection*{Hardware binding}
 \begin{description}
-\item[\texttt{tx\_take(\&mut buf)}] Copies the oldest waiting line and marks
-  it as ``being sent''; returns the length, 0 if nothing is waiting
-  (\verb|serial_dma_tx_start|).
-\item[\texttt{tx\_done()} / \texttt{tx\_failed()}] Line sent, or failed and
-  dropped (\verb|HAL_UART_TxCpltCallback|, \verb|HAL_UART_ErrorCallback|).
+\item[\texttt{tx\_take(\&mut buf)}] Copies the oldest waiting lines in one
+  piece into \verb|buf|, as many as fit, and marks them as ``being sent'';
+  returns the length, 0 if nothing is waiting (\verb|serial_dma_tx_start|).
+  Lines are never split; only if the first line is already longer than
+  \verb|buf| is it cut. Calling it again before \verb|tx_done()| returns
+  the same block. With a large buffer everything waiting goes out in one
+  DMA transfer.
+\item[\texttt{tx\_done()} / \texttt{tx\_failed()}] Block sent, or failed
+  and dropped; \verb|tx_failed()| counts every lost line in
+  \verb|overflow()| (\verb|HAL_UART_TxCpltCallback|,
+  \verb|HAL_UART_ErrorCallback|).
 \item[\texttt{tx\_pending()} / \texttt{tx\_busy()}] Lines waiting, or a line
   is being sent.
 \item[\texttt{rx\_event(data)}] Processes a received block, e.g.\ after
@@ -86,7 +92,7 @@ sprintln!("Hello {}", 42);         // "0000001234: Hello 42\r\n"
 \begin{minted}{rust}
 #[embassy_executor::task]
 async fn serial_tx(mut tx: UartTx<'static, Async>) {
-    let mut buf = [0u8; TX_BUFFER_SIZE];
+    let mut buf = [0u8; 1024];     // several lines per transfer
     loop {
         let n = serial::with(|s| s.tx_take(&mut buf));
         if n == 0 { TX_SIGNAL.wait().await; continue; }
@@ -133,6 +139,10 @@ is converted to lower case. If it is a number $n$ and the state is not
 \begin{minted}{text}
 0000001644: Key applied: res=3, propagate=0, isio.state[3]=1
 \end{minted}
+\verb|take_key()| does the same without the message, e.g.\ when the main
+program prints the key press itself. Afterwards the state must be released
+with \verb|undirty()|, otherwise no further number is accepted.
+
 \verb|input()| returns the last input (e.g.\ a command like \verb|"r"|),
 \verb|wait_for_number()| parses it like \verb|strtol|
 (\verb|serial_waitForNumber|). \verb|reset()| resets buffers and state.
@@ -147,4 +157,65 @@ is converted to lower case. If it is a number $n$ and the state is not
 \item Without line mode every block replaces the last input (C appended but
   evaluated from the start of the buffer).
 \item \verb|byte_per_second()| returns the counter (C: always 0).
+\item \verb|tx_take()| returns all waiting lines in one piece (C: one line
+  per DMA transfer).
+\item \verb|take_key()| applies a key without a message (not available in
+  C).
 \end{itemize}
+
+\subsubsection*{Tests}
+The host tests in \verb|src/serial.rs| use a console with a pool of 4 lines
+(\verb|SerialCore<4>|) and a fixed time source. The helper \verb|drain()|
+empties the transmit queue like the transmit task and splits the blocks
+back into lines.
+
+{\sloppy
+\begin{description}
+\item[\texttt{plain\_lines\_get\_crlf}] \verb|'\n'| becomes \verb|"\r\n"|.
+\item[\texttt{timestamp\_and\_gap}] Timestamp and gap index before every
+  line.
+\item[\texttt{long\_line\_is\_truncated}] Lines that are too long end with
+  \verb|"?\r\n"|.
+\item[\texttt{partial\_line\_needs\_flush}] A line without line end only
+  goes out with \verb|flush_line()|.
+\item[\texttt{pool\_full\_counts\_overflow}] A full pool drops lines and
+  counts them in \verb|overflow()|.
+\item[\texttt{tx\_order\_and\_failure}] With a buffer for exactly one
+  line: order, same block until \verb|tx_done()|, \verb|tx_failed()|
+  counts the loss.
+\item[\texttt{tx\_takes\_all\_lines\_at\_once}] Three lines come in one
+  block (\verb|"a\r\nb\r\nc\r\n"|); a line written while sending follows
+  in the next block; \verb|tx_failed()| counts every line; with a small
+  buffer only whole lines go out (2 of 3 in 7~bytes).
+\item[\texttt{no\_uart\_or\_measure\_sends\_nothing}] Without
+  \verb|USE_UART| or with \verb|MEASURE_BYTE_PER_SECONDS| nothing is sent;
+  in measuring mode \verb|byte_per_second()| counts the bytes.
+\item[\texttt{take\_key\_is\_silent}] After the input \verb|"5"|,
+  \verb|take_key()| returns the label \verb|'5'| once, sets key 5 to
+  \emph{Blinking} and puts no message into the transmit queue.
+\item[\texttt{rx\_number\_propagates\_key}] A number advances the key,
+  \verb|scan()| reports \verb|Key applied|; while the state is
+  \emph{dirty} no further number is accepted.
+\item[\texttt{rx\_command\_is\_lowercased\_and\_not\_a\_number}]
+  Commands are lower-cased (\verb|"R"| $\rightarrow$ \verb|"r"|) and do
+  not advance a key; \verb|wait_for_number()| reads \verb|" -12x"| as
+  $-12$.
+\item[\texttt{line\_mode\_collects\_until\_cr}] Line mode collects until
+  CR/LF, backspace deletes; \verb|"12"| advances key 12 (label
+  \verb|'C'|), an empty line changes nothing.
+\item[\texttt{usb\_output\_alongside\_uart}] With \verb|USE_USB| every
+  line additionally goes into the USB buffer; without a terminal it is
+  dropped for USB, the UART gets all lines.
+\item[\texttt{usb\_only\_and\_overflow}] USB only, a full ring buffer and
+  disconnecting count in \verb|usb_dropped()|.
+\item[\texttt{global\_printer}] \verb|sprintln!| and \verb|sprint!| via
+  the global instance; both lines come in one block.
+\end{description}
+\par}
+
+Running (as a submodule of a firmware project with target
+\verb|thumbv7em-none-eabihf|, give the host target):
+\begin{minted}{text}
+cargo test --lib serial
+cargo test --lib serial --target x86_64-unknown-linux-gnu
+\end{minted}
