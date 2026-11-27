@@ -1,0 +1,46 @@
+//! # emlibr
+//!
+//! Rust-Portierung der Embedded-C-Bibliothek
+//! [emLibC](https://github.com/tobbad/emLibC).
+//!
+//! Die Crate ist `#![no_std]`, alloziert nicht und ist unabhängig von
+//! einer bestimmten MCU. GPIOs und Delays werden über die Traits aus
+//! [`embedded_hal`] 1.0 angesprochen, sodass jede HAL verwendet werden kann.
+//!
+//! | Modul        | emLibC                     | Inhalt                               |
+//! |--------------|----------------------------|--------------------------------------|
+//! | [`common`]   | `common.h`                 | Fehlertyp, CRC16, Hexdump, Helfer    |
+//! | [`state`]    | `state.h`                  | Tastenzustände (`State`, `KeyState`) |
+//! | [`gpio`]     | `_gpio.h`, `gpio_port.h`   | `LedPin`, `LedPort`                  |
+//! | [`stateled`] | `stateled.h`               | LED-Zeile zur Anzeige eines `State`  |
+//! | [`xpad`]     | `xpad.h`, `keyboard.h`     | Tastenmatrix, 8-Tasten-Pad           |
+//!
+//! Weitere hardwarenahe Funktionen sind hinter Features versteckt:
+//!
+//! | Feature     | Inhalt                                                  |
+//! |-------------|---------------------------------------------------------|
+//! | `cortex-m`  | `common::in_interrupt`                                  |
+//! | `stm32l4`   | `common::board_get_unique_id` (liest `UID_BASE`)        |
+//!
+//! ## Unterschiede zu emLibC
+//!
+//! * Statusrückgaben (`em_msg`) werden zu [`EmResult`] bzw. `bool`/`Option`.
+//! * Der `UNIT_TEST`-Schalter entfällt: Host-Tests laufen mit `cargo test`.
+//! * Statt `printf` wird in einen [`core::fmt::Write`] geschrieben
+//!   (z.B. RTT, UART oder [`common::SliceWriter`]).
+//! * Globale Zustände (z.B. die State-History) werden explizit übergeben.
+
+#![no_std]
+#![deny(unsafe_op_in_unsafe_fn)]
+#![warn(missing_docs)]
+
+#[cfg(test)]
+extern crate std;
+
+pub mod common;
+pub mod gpio;
+pub mod state;
+pub mod stateled;
+pub mod xpad;
+
+pub use common::{EmError, EmResult};

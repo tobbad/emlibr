@@ -1,0 +1,22 @@
+[package]
+name = "emlibr"
+version = "0.1.0"
+edition = "2024"
+authors = ["Tobias Badertscher"]
+description = "Embedded Rust utility library - Rust port of emLibC"
+license = "MIT"
+repository = "https://github.com/tobbad/emlibr"
+readme = "README.md"
+keywords = ["embedded", "no-std", "stm32"]
+categories = ["embedded", "no-std"]
+
+[dependencies]
+embedded-hal = "1.0"
+cortex-m = { version = "0.7", optional = true }
+
+[features]
+default = []
+# Zugriff auf Cortex-M-Register (z.B. `in_interrupt()`).
+cortex-m = ["dep:cortex-m"]
+# Liest die 96-Bit Unique-ID des STM32L4 (UID_BASE = 0x1FFF7590).
+stm32l4 = []
