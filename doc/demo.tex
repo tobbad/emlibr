@@ -1,28 +1,145 @@
 \subsection{Demo-Projekt}\label{demo}\index{Demo}
 Das Projekt \verb|stm32l476rgemlibrtest| bindet emlibr als Git-Submodul ein
-und zeigt alle Module auf dem Nucleo-L476RG. Es läuft mit dem
-embassy-Executor bei 80~MHz (HSI16 über die PLL).
+und zeigt alle Module auf dem Nucleo-L476RG. Es ist das Rust-Pendant zum
+C-Projekt \verb|n64l476rg_emLibC_test| und läuft mit dem
+embassy-Executor \cite{embassy}.
 
+\subsubsection*{Aufbau}
+\begin{center}\small
+\begin{tabular}{L{3cm}L{9cm}}
+\toprule
+Datei & Inhalt \\
+\midrule
+\verb|src/main.rs| & Takt, Konsole, Demos, Hauptschleife \\
+\verb|src/cycle_timer.rs| & TIM1/TIM2 als Takt für \verb|cycle|/\verb|mcycle| \\
+\verb|src/usb.rs| & USB-Composite-Gerät: CDC-Konsole und RAM-Disk (Feature \verb|usb|) \\
+\verb|emlibr/| & Submodul mit der Bibliothek \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsubsection*{Takt}
+Wie \verb|SystemClock_Config| im C-Projekt: HSE 8~MHz vom MCO des ST-Link
+(Bypass) $\rightarrow$ PLL $\times 20 / 2$ = 80~MHz SYSCLK; PLLSAI1
+$\times 12 / 2$ = 48~MHz für USB (CLK48). Den embassy-Zeitgeber stellt
+TIM15 (\verb|time-driver-tim15|), damit TIM1 und TIM2 frei bleiben.
+
+\subsubsection*{Geräte und Features}
 \begin{center}\small
 \begin{tabular}{L{3.2cm}L{5.2cm}L{3cm}}
 \toprule
 Gerät & Initialisierung & Feature \\
 \midrule
 Konsole USART2 (PA2/PA3) & \verb|Uart::new(...)|, Tasks & immer \\
+USB CDC + MSC (PA11/PA12) & \verb|usb::start(...)| & \verb|usb| (Default) \\
 LED-Zeile & \verb|def_port!(p)| & \verb|ext-ledline| (Default) \\
 4$\times$4-Matrix & \verb|default_xscan_dev!(p)| & \verb|xscan| \\
 8 Tasten & \verb|default_eight_dev!(p)| & \verb|eightkey| \\
 Taster B1 (PC13) & \verb|eight_dev([PC13])| & immer \\
 LD2 (PA5) & \verb|LedPort| von Hand & ohne \verb|xscan|/\verb|eightkey| \\
+TIM1, TIM2 & \verb|cycle_timer::start(...)| & immer \\
 \bottomrule
 \end{tabular}
 \end{center}
-
-Die Konsole liegt am virtuellen COM-Port des ST-Link (115200~Bd, 8N1):
+\verb|xscan| und \verb|eightkey| benutzen dieselben Pins und schliessen
+sich aus (\verb|compile_error!|).
 \begin{minted}{bash}
-cargo run --release              # flashen mit probe-rs
-picocom -b 115200 /dev/ttyACM0   # Terminal
+cargo run --release                          # LD2, B1, LED-Zeile, USB
+cargo run --release --features xscan         # + 4x4-Matrix, ohne LD2
+cargo run --release --features eightkey      # + 8 Tasten, ohne LD2
+cargo run --release --no-default-features    # nur LD2 und B1
 \end{minted}
+
+\subsubsection*{Konsole}
+USART2 liegt am virtuellen COM-Port des ST-Link (115200~Bd, 8N1). Die
+Konsole arbeitet wie \verb|wire/serial.c|:
+\begin{center}\small
+\begin{tabular}{L{5.5cm}L{6.5cm}}
+\toprule
+emLibC & Demo / emlibr \\
+\midrule
+\verb|printf(...)| & \verb|sprintln!(...)| \\
+\verb|serial_formatOut| & \verb!serial::with(|s| s.set_mode(...))! \\
+Pool + \verb|serial_dma_tx_start| & Task \verb|serial_tx|: \verb|tx_take| $\rightarrow$ DMA $\rightarrow$ \verb|tx_done| \\
+\verb|ReceiveToIdle_DMA| & Task \verb|serial_rx|: \verb|read_until_idle| $\rightarrow$ \verb|rx_event| \\
+\verb|serial_dev| & \verb|SerialCore| implementiert \verb|Keyboard| \\
+\verb|_write| mit \verb|USE_USB| & \verb|PrintMode::USE_USB|, Task \verb|cdc_tx| \\
+\bottomrule
+\end{tabular}
+\end{center}
 Eine im Terminal eingegebene Zahl $n$ schaltet Taste $n$ des
-Terminal-States weiter; ohne Tastenfeld zeigt die LED-Zeile die Tasten
-0--9 des Terminals an, B1 wird auf LD2 angezeigt.
+Terminal-States weiter (\verb|serial_apply_change|):
+\begin{minted}{text}
+0000001594: Synchronisiert. Taste druecken oder Zahl 0..15 im Terminal eingeben!
+0000001644: Key applied: res=3, propagate=0, isio.state[3]=1
+0000001644:   Terminal-State-CRC 0xA103 (neu), u32 = 0x00000040
+\end{minted}
+
+\subsubsection*{USB}
+Mit dem Feature \verb|usb| meldet sich das Board an PA11 (D$-$) und PA12
+(D+) als Composite-Gerät (VID:PID \verb|1209:0001|) mit
+\begin{itemize}
+\item einer CDC-Konsole: jede Zeile von \verb|sprintln!| geht zusätzlich
+  über USB, Eingaben werden wie UART-Eingaben behandelt;
+\item einem Laufwerk \verb|EMLIBR|: 32-KB-RAM-Disk mit FAT12 und
+  \verb|README.TXT| (\verb|RamDisk::format_fat12|, \verb|MscClass|),
+  siehe Kapitel~\ref{msc}.
+\end{itemize}
+Der Nucleo hat für OTG\_FS keine Buchse; die Pins liegen auf CN10. VBUS
+wird nicht ausgewertet (\verb|vbus_detection = false|).
+
+Auf dem RadioBell-Board enden die CDC-Steueranfragen (SET\_LINE\_CODING,
+SET\_CONTROL\_LINE\_STATE) mit embassy-usb-synopsys-otg 0.3.3 im Timeout.
+Das Demo-Projekt wertet DTR aus (\verb|cdc_control|); tritt der Fehler
+auch auf dem Nucleo auf, gibt die USB-Konsole nichts aus. Abhilfe wie in
+\verb|radiobellstm32l476rg|: als verbunden gilt das Gerät, sobald der
+Host es konfiguriert hat (\verb|wait_connection|).
+
+\subsubsection*{Zeitschlitze}
+\verb|cycle_timer.rs| stellt die beiden Zyklen als
+\verb|Mutex<RefCell<Cycle>>| bereit, getaktet wie im C-Projekt:
+\begin{center}\small
+\begin{tabular}{L{1.4cm}L{3.4cm}L{2cm}L{5cm}}
+\toprule
+Timer & Interrupt & Zyklus & C \\
+\midrule
+TIM1 & \verb|TIM1_UP_TIM16| & \verb|CYCLE| & \verb|cycle_increment(&cycle)| \\
+TIM2 & \verb|TIM2| & \verb|MCYCLE| & \verb|cycle_increment(&mcycle)| \\
+\bottomrule
+\end{tabular}
+\end{center}
+Prescaler 80, Periode 1388: 80~MHz / 81 / 1389 = 711~Hz bzw. 1.406~ms pro
+Sub-Slot, 360~ms pro Rahmen. \verb|demo_cycle| macht das Gerät zum Master
+auf Slot~1; die Hauptschleife gibt alle 10 Rahmen (3.6~s) beide Zyklen aus.
+\verb|set_slot| ist erst erlaubt, wenn der erste Timer-Tick
+\verb|set_state(Synchronize)| übernommen hat (\verb|sync_ok()|).
+
+\subsubsection*{Ablauf}
+\begin{enumerate}
+\item \verb|demo_common|: Unique-ID, CRC16, \verb|in_interrupt|,
+  \verb|print_buffer|, \verb|write_hex|, \verb|SliceWriter|.
+\item \verb|demo_state|: \verb|diff|/\verb|add|, \verb|get_u32|,
+  CRC-History mit \verb|register|.
+\item \verb|demo_cycle|: Master-Claim und Ausgabe des Zyklus.
+\item LED-Zeile: Lauflicht (\verb|walking|), danach
+  Synchronisations-Animation (\verb|StateLed::update|).
+\item Hauptschleife alle 10~ms: B1, Terminal und Tastenfeld abtasten.
+  Jeder Druck schaltet die Taste weiter: Off $\rightarrow$ Blinking
+  $\rightarrow$ On $\rightarrow$ Off. B1 wird auf LD2 angezeigt, die
+  Tasten 0--9 des Tastenfelds bzw. ohne Tastenfeld des Terminals auf der
+  LED-Zeile.
+\end{enumerate}
+
+\subsubsection*{Hinweise zum Nucleo-L476RG}
+\begin{itemize}
+\item PA5 ist LD2. \verb|xscan| und \verb|eightkey| belegen PA5, LD2 ist
+  dann aus.
+\item PC14/PC15 hängen ab Werk am LSE-Quarz (Lötbrücken SB48/SB49). Ohne
+  Umlöten funktionieren LED~7 der LED-Zeile und Zeile~4 bzw. Taste~7 nicht.
+\end{itemize}
+
+\subsubsection*{RadioBell-Board}
+Das Projekt \verb|radiobellstm32l476rg| enthält dieselben Demos und
+Features für das RadioBell-Board: HSE-Quarz statt Bypass, 8 Tasten
+(aktiv high) als Default, User-LED PA9 und Radio-LED PC7 (aktiv low), das
+Laufwerk im SPI-Flash M95P16 (QUADSPI mit DMA) statt der RAM-Disk.

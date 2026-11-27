@@ -1,28 +1,144 @@
 \subsection{Demo project}\label{demo}\index{Demo}
 The project \verb|stm32l476rgemlibrtest| includes emlibr as a git submodule
-and shows all modules on the Nucleo-L476RG. It runs on the embassy executor
-at 80~MHz (HSI16 via the PLL).
+and shows all modules on the Nucleo-L476RG. It is the Rust counterpart of
+the C project \verb|n64l476rg_emLibC_test| and runs on the embassy
+executor \cite{embassy}.
 
+\subsubsection*{Structure}
+\begin{center}\small
+\begin{tabular}{L{3cm}L{9cm}}
+\toprule
+File & Content \\
+\midrule
+\verb|src/main.rs| & clock, console, demos, main loop \\
+\verb|src/cycle_timer.rs| & TIM1/TIM2 clocking \verb|cycle|/\verb|mcycle| \\
+\verb|src/usb.rs| & USB composite device: CDC console and RAM disk (feature \verb|usb|) \\
+\verb|emlibr/| & submodule with the library \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsubsection*{Clock}
+As \verb|SystemClock_Config| in the C project: HSE 8~MHz from the ST-Link
+MCO (bypass) $\rightarrow$ PLL $\times 20 / 2$ = 80~MHz SYSCLK; PLLSAI1
+$\times 12 / 2$ = 48~MHz for USB (CLK48). The embassy time driver uses
+TIM15 (\verb|time-driver-tim15|), so TIM1 and TIM2 stay free.
+
+\subsubsection*{Devices and features}
 \begin{center}\small
 \begin{tabular}{L{3.2cm}L{5.2cm}L{3cm}}
 \toprule
 Device & Initialisation & Feature \\
 \midrule
 Console USART2 (PA2/PA3) & \verb|Uart::new(...)|, tasks & always \\
+USB CDC + MSC (PA11/PA12) & \verb|usb::start(...)| & \verb|usb| (default) \\
 LED line & \verb|def_port!(p)| & \verb|ext-ledline| (default) \\
 4$\times$4 matrix & \verb|default_xscan_dev!(p)| & \verb|xscan| \\
 8 keys & \verb|default_eight_dev!(p)| & \verb|eightkey| \\
 Button B1 (PC13) & \verb|eight_dev([PC13])| & always \\
 LD2 (PA5) & \verb|LedPort| by hand & without \verb|xscan|/\verb|eightkey| \\
+TIM1, TIM2 & \verb|cycle_timer::start(...)| & always \\
 \bottomrule
 \end{tabular}
 \end{center}
-
-The console is on the virtual COM port of the ST-Link (115200~Bd, 8N1):
+\verb|xscan| and \verb|eightkey| use the same pins and exclude each other
+(\verb|compile_error!|).
 \begin{minted}{bash}
-cargo run --release              # flash with probe-rs
-picocom -b 115200 /dev/ttyACM0   # terminal
+cargo run --release                          # LD2, B1, LED line, USB
+cargo run --release --features xscan         # + 4x4 matrix, without LD2
+cargo run --release --features eightkey      # + 8 keys, without LD2
+cargo run --release --no-default-features    # LD2 and B1 only
 \end{minted}
-A number $n$ typed in the terminal advances key $n$ of the terminal state;
-without a keypad the LED line shows keys 0--9 of the terminal, B1 is shown
-on LD2.
+
+\subsubsection*{Console}
+USART2 is on the virtual COM port of the ST-Link (115200~Bd, 8N1). The
+console works like \verb|wire/serial.c|:
+\begin{center}\small
+\begin{tabular}{L{5.5cm}L{6.5cm}}
+\toprule
+emLibC & Demo / emlibr \\
+\midrule
+\verb|printf(...)| & \verb|sprintln!(...)| \\
+\verb|serial_formatOut| & \verb!serial::with(|s| s.set_mode(...))! \\
+Pool + \verb|serial_dma_tx_start| & task \verb|serial_tx|: \verb|tx_take| $\rightarrow$ DMA $\rightarrow$ \verb|tx_done| \\
+\verb|ReceiveToIdle_DMA| & task \verb|serial_rx|: \verb|read_until_idle| $\rightarrow$ \verb|rx_event| \\
+\verb|serial_dev| & \verb|SerialCore| implements \verb|Keyboard| \\
+\verb|_write| with \verb|USE_USB| & \verb|PrintMode::USE_USB|, task \verb|cdc_tx| \\
+\bottomrule
+\end{tabular}
+\end{center}
+A number $n$ typed in the terminal advances key $n$ of the terminal state
+(\verb|serial_apply_change|):
+\begin{minted}{text}
+0000001594: Synchronisiert. Taste druecken oder Zahl 0..15 im Terminal eingeben!
+0000001644: Key applied: res=3, propagate=0, isio.state[3]=1
+0000001644:   Terminal-State-CRC 0xA103 (neu), u32 = 0x00000040
+\end{minted}
+
+\subsubsection*{USB}
+With the feature \verb|usb| the board enumerates on PA11 (D$-$) and PA12
+(D+) as a composite device (VID:PID \verb|1209:0001|) with
+\begin{itemize}
+\item a CDC console: every line of \verb|sprintln!| is also sent over USB,
+  input is handled like UART input;
+\item a drive \verb|EMLIBR|: 32~KB RAM disk with FAT12 and
+  \verb|README.TXT| (\verb|RamDisk::format_fat12|, \verb|MscClass|), see
+  section~\ref{msc}.
+\end{itemize}
+The Nucleo has no connector for OTG\_FS; the pins are on CN10. VBUS is not
+sensed (\verb|vbus_detection = false|).
+
+On the RadioBell board the CDC control requests (SET\_LINE\_CODING,
+SET\_CONTROL\_LINE\_STATE) time out with embassy-usb-synopsys-otg 0.3.3.
+The demo project evaluates DTR (\verb|cdc_control|); if the problem also
+occurs on the Nucleo, the USB console stays silent. The workaround used in
+\verb|radiobellstm32l476rg|: the device counts as connected as soon as the
+host has configured it (\verb|wait_connection|).
+
+\subsubsection*{Time slots}
+\verb|cycle_timer.rs| provides both cycles as
+\verb|Mutex<RefCell<Cycle>>|, clocked as in the C project:
+\begin{center}\small
+\begin{tabular}{L{1.4cm}L{3.4cm}L{2cm}L{5cm}}
+\toprule
+Timer & Interrupt & Cycle & C \\
+\midrule
+TIM1 & \verb|TIM1_UP_TIM16| & \verb|CYCLE| & \verb|cycle_increment(&cycle)| \\
+TIM2 & \verb|TIM2| & \verb|MCYCLE| & \verb|cycle_increment(&mcycle)| \\
+\bottomrule
+\end{tabular}
+\end{center}
+Prescaler 80, period 1388: 80~MHz / 81 / 1389 = 711~Hz or 1.406~ms per
+sub-slot, 360~ms per frame. \verb|demo_cycle| makes the device master on
+slot~1; the main loop prints both cycles every 10 frames (3.6~s).
+\verb|set_slot| is only allowed after the first timer tick has applied
+\verb|set_state(Synchronize)| (\verb|sync_ok()|).
+
+\subsubsection*{Sequence}
+\begin{enumerate}
+\item \verb|demo_common|: unique ID, CRC16, \verb|in_interrupt|,
+  \verb|print_buffer|, \verb|write_hex|, \verb|SliceWriter|.
+\item \verb|demo_state|: \verb|diff|/\verb|add|, \verb|get_u32|,
+  CRC history with \verb|register|.
+\item \verb|demo_cycle|: master claim and cycle output.
+\item LED line: running light (\verb|walking|), then the synchronisation
+  animation (\verb|StateLed::update|).
+\item Main loop every 10~ms: scan B1, terminal and keypad. Each press
+  advances the key: Off $\rightarrow$ Blinking $\rightarrow$ On
+  $\rightarrow$ Off. B1 is shown on LD2, keys 0--9 of the keypad (or of
+  the terminal without keypad) on the LED line.
+\end{enumerate}
+
+\subsubsection*{Notes on the Nucleo-L476RG}
+\begin{itemize}
+\item PA5 is LD2. \verb|xscan| and \verb|eightkey| use PA5, LD2 is off then.
+\item PC14/PC15 are connected to the LSE crystal by default (solder bridges
+  SB48/SB49). Without rework, LED~7 of the LED line and row~4 or key~7 do
+  not work.
+\end{itemize}
+
+\subsubsection*{RadioBell board}
+The project \verb|radiobellstm32l476rg| contains the same demos and
+features for the RadioBell board: HSE crystal instead of bypass, 8 keys
+(active high) by default, user LED PA9 and radio LED PC7 (active low), the
+drive in the M95P16 SPI flash (QUADSPI with DMA) instead of the RAM disk.
