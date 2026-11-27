@@ -1,0 +1,81 @@
+\subsection{common}\label{common}\index{common}
+The module \verb|common| contains constants, the common error type and
+small helper functions used by all other modules.
+
+\subsubsection*{Error handling}
+\index{EmError}\index{EmResult}
+All fallible functions return \verb|EmResult<T>| (listing \ref{em_error}).
+This replaces \verb|em_msg| (\verb|EM_OK|/\verb|EM_ERR|) and enables the
+\verb|?| operator.
+
+\begin{listing}
+\begin{minted}{rust}
+pub enum EmError {
+    InvalidState, // invalid state
+    OutOfRange,   // index/value out of range
+    Mismatch,     // e.g. different ranges of two states
+    NotFound,     // label not found
+    Io,           // error of a HAL pin
+}
+pub type EmResult<T = ()> = Result<T, EmError>;
+\end{minted}
+\caption{Error type \texttt{EmError}}
+\label{em_error}
+\end{listing}
+
+\subsubsection*{Constants and system state}
+Important constants are \verb|NL| (\verb|"\r\n"|), \verb|MAX_BUTTON_CNT|
+($16$), \verb|HISTORY_SIZE| ($8$), \verb|UNIQ_ID_LEN| ($12$),
+\verb|TX_BUFFER_SIZE| ($96$) and \verb|RX_BUFFER_SIZE| ($20$).
+\verb|SystemState|\index{SystemState} describes the synchronisation state
+(\verb|SyncNa|, \verb|SyncReset|, \verb|Synchronize|,
+\verb|SynchronizeReady|, \verb|SynchronizeError|, \verb|SynchronizeLocked|);
+the values are ordered, so e.g.\ \verb|sync >= Synchronize| can be tested.
+\verb|as_str()| returns the name for output.
+
+\subsubsection*{Functions}
+\begin{description}
+\item[\texttt{crc16(data)}]\index{crc16} CRC-16/X-25 as in emLibC (byte
+  swapped); \verb|crc16(b"123456789") == 0x6E90|.
+\item[\texttt{CrcHistory}]\index{CrcHistory} Ring of the last
+  \verb|HISTORY_SIZE| CRCs. \verb|register(crc)| returns \verb|true| if the
+  CRC was already known, otherwise it is added; also \verb|contains|,
+  \verb|reset|, \verb|len|. Replaces the global history of \verb|state.c|.
+\item[\texttt{SliceWriter}]\index{SliceWriter} \verb|fmt::Write| into a
+  fixed buffer, replacement for \verb|snprintf|; \verb|as_str()| /
+  \verb|as_bytes()| return the content, output that is too long is cut.
+\item[\texttt{write\_hex(w, buf, ascii)} / \texttt{to\_hex(out, buf, ascii)}]
+  Hex dump with optional ASCII column to a \verb|fmt::Write| or into a byte
+  array.
+\item[\texttt{print\_buffer(w, buf, header)}]\index{print\_buffer} Hex dump
+  with addresses, eight bytes per line.
+\item[\texttt{uniq\_idstr(uid)}] Formats a 12 byte unique ID as 24 hex
+  characters.
+\item[\texttt{board\_get\_unique\_id()}] (feature \verb|stm32l4|) Reads the
+  unique ID at \verb|UID_BASE = 0x1FFF7590| \cite{rm0351}.
+\item[\texttt{in\_interrupt()}] (feature \verb|cortex-m|) \verb|true| when
+  running in an interrupt handler (\verb|SCB::vect_active|).
+\item[Characters and numbers] \verb|int2hchar|, \verb|hchar2int|,
+  \verb|str2int8|, \verb|cuint82int|, \verb|uint_pow|, \verb|classify|
+  (\verb|ValueType|), \verb|idx2str| (\verb|IdxStr| tables).
+\item[Bit operations] \verb|csss2u32|, \verb|modulo_sub|, \verb|swap|,
+  \verb|int8bit_cnt|.
+\end{description}
+
+\begin{listing}
+\begin{minted}{rust}
+let mut buf = [0u8; 32];
+let mut w = SliceWriter::new(&mut buf);
+write!(w, "{} + {} = {}", 20, 22, 42)?;
+assert_eq!(w.as_str(), "20 + 22 = 42");
+\end{minted}
+\caption{\texttt{SliceWriter} instead of \texttt{snprintf}}
+\label{slicewriter}
+\end{listing}
+
+\subsubsection*{Differences to emLibC}
+\begin{itemize}
+\item Conversions return \verb|Option| instead of special values like $-1$.
+\item \verb|modulo_sub| and \verb|int8bit_cnt| are correct for all inputs
+  (the C versions had edge case errors).
+\end{itemize}

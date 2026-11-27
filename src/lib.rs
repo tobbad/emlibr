@@ -10,6 +10,7 @@
 //! | Modul        | emLibC                     | Inhalt                               |
 //! |--------------|----------------------------|--------------------------------------|
 //! | [`common`]   | `common.h`                 | Fehlertyp, CRC16, Hexdump, Helfer    |
+//! | [`cycle`]    | `cycle.h`                  | Zeitschlitz-Zyklus, Master/Slave     |
 //! | [`buffer`]   | `buffer.h`                 | Linear-/Ringpuffer `Buffer<N>`       |
 //! | [`buffer_pool`] | `buffer_pool.h`         | Pool `BufferPool<N, CNT>`            |
 //! | [`state`]    | `state.h`                  | Tastenzustände (`State`, `KeyState`) |
@@ -44,6 +45,7 @@ extern crate std;
 pub mod buffer;
 pub mod buffer_pool;
 pub mod common;
+pub mod cycle;
 #[cfg(feature = "stm32l476rg")]
 pub mod defaults;
 pub mod gpio;

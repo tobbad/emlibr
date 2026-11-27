@@ -1,0 +1,28 @@
+\subsection{Demo project}\label{demo}\index{Demo}
+The project \verb|stm32l476rgemlibrtest| includes emlibr as a git submodule
+and shows all modules on the Nucleo-L476RG. It runs on the embassy executor
+at 80~MHz (HSI16 via the PLL).
+
+\begin{center}\small
+\begin{tabular}{L{3.2cm}L{5.2cm}L{3cm}}
+\toprule
+Device & Initialisation & Feature \\
+\midrule
+Console USART2 (PA2/PA3) & \verb|Uart::new(...)|, tasks & always \\
+LED line & \verb|def_port!(p)| & \verb|ext-ledline| (default) \\
+4$\times$4 matrix & \verb|default_xscan_dev!(p)| & \verb|xscan| \\
+8 keys & \verb|default_eight_dev!(p)| & \verb|eightkey| \\
+Button B1 (PC13) & \verb|eight_dev([PC13])| & always \\
+LD2 (PA5) & \verb|LedPort| by hand & without \verb|xscan|/\verb|eightkey| \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The console is on the virtual COM port of the ST-Link (115200~Bd, 8N1):
+\begin{minted}{bash}
+cargo run --release              # flash with probe-rs
+picocom -b 115200 /dev/ttyACM0   # terminal
+\end{minted}
+A number $n$ typed in the terminal advances key $n$ of the terminal state;
+without a keypad the LED line shows keys 0--9 of the terminal, B1 is shown
+on LD2.

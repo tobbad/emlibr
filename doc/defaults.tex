@@ -1,0 +1,62 @@
+\subsection{defaults}\label{defaults}\index{defaults}
+Mit dem Feature \verb|stm32l476rg| stellt emlibr die Default-Geräte aus
+emLibC für den STM32L476RG \cite{rm0351} auf Basis von embassy-stm32
+\cite{embassy} bereit. Wie in C kann jedes Gerät mit den Default-Pins oder
+mit eigenen Pins initialisiert werden (Tabelle \ref{tab_defaults}).
+
+\begin{table}[htb]
+\centering\small
+\begin{tabular}{ll}
+\toprule
+emLibC & emlibr \\
+\midrule
+\verb|stateled_init(..., NULL, ...)| & \verb|def_port!(p)| \\
+\verb|stateled_init(..., port, ...)| & \verb|led_port([pins...])| \\
+\verb|xpad_init(..., XSCAN, NULL)|   & \verb|default_xscan_dev!(p)| \\
+\verb|xpad_init(..., XSCAN, dev)|    & \verb|xscan_dev(spalten, zeilen)| \\
+\verb|xpad_init(..., EIGHTKEY, NULL)| & \verb|default_eight_dev!(p)| \\
+\verb|xpad_init(..., EIGHTKEY, dev)| & \verb|eight_dev([pins...])| \\
+\bottomrule
+\end{tabular}
+\caption{Initialisierung der Geräte}
+\label{tab_defaults}
+\end{table}
+
+Die Makros nehmen die Pins aus den \verb|embassy_stm32::Peripherals|
+\verb|p|. Ein doppelt belegter Pin ist dadurch ein Compilerfehler
+(\verb|use of moved value|).
+
+\begin{listing}
+\begin{minted}{rust}
+let p = embassy_stm32::init(Default::default());
+let mut line = StateLed::new(emlibr::def_port!(p), 50, 1);
+let mut pad  = emlibr::default_xscan_dev!(p);
+// oder mit eigenen Pins:
+let mut b1 = emlibr::defaults::eight_dev([p.PC13.into()]);
+\end{minted}
+\caption{Default- und eigene Pins}
+\label{defaults_example}
+\end{listing}
+
+\subsubsection*{Default-Pins}
+\begin{center}
+\begin{tabular}{lL{7.5cm}}
+\toprule
+Gerät & Pins und Konfiguration \\
+\midrule
+\verb|def_port| & PC8, PC6, PB15, PB14, PB13, PB12, PB2, PC14, PB5, PB6;
+  Push-Pull, Speed Low, aktiv low, Start aus \\
+\verb|default_xscan_dev| & Spalten PC1, PC2, PC3, PA0 (Push-Pull, Start
+  high); Zeilen PA4, PA5, PC15, PC9 (Eingang, Pull-up) \\
+\verb|default_eight_dev| & PC1, PC2, PC3, PA0, PA4, PA5, PC15, PC9
+  (Eingang, Pull-up) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Die Typen \verb|DefPort|, \verb|XScanDev| und \verb|EightDev| bezeichnen
+die Default-Geräte, \verb|Pin| einen beliebigen Pin
+(\verb|Peri<'static, AnyPin>|, erzeugt mit \verb|p.PXn.into()|).
+
+Achtung beim Nucleo-L476RG \cite{um1724}: PA5 ist dort die LED LD2, PC14
+und PC15 hängen ab Werk am LSE-Quarz (Lötbrücken SB48/SB49).

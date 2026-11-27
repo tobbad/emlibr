@@ -1,0 +1,98 @@
+\subsection{state}\label{state}\index{State}
+A \verb|State| is the central data structure: for up to
+\verb|MAX_STATE_CNT| ($16$) keys it holds a \verb|KeyState| and a label each,
+plus the valid range \verb|first .. first + cnt|. It is exchanged between
+the input devices (section \ref{xpad}) and shown on the LED line (section
+\ref{stateled}).
+
+The central mechanism is \verb|propagate()|\index{propagate}: a key press
+advances the state cyclically
+($\mathtt{Off} \to \mathtt{Blinking} \to \mathtt{On} \to \mathtt{Off}$) and
+marks the \verb|State| as \emph{dirty}.
+
+\begin{listing}
+\begin{minted}{rust}
+#[repr(u8)]
+pub enum KeyState { Off = 0, Blinking = 1, On = 2 }
+
+pub struct State {
+    first: u8,                      // first valid key
+    cnt: u8,                        // number of valid keys
+    dirty: bool,                    // changed since undirty()
+    id: u8,                         // transmit counter
+    keys: [KeyState; MAX_STATE_CNT],
+    label: [u8; MAX_STATE_CNT],     // default: "0123456789ABCDEF"
+}
+\end{minted}
+\caption{\texttt{KeyState} and \texttt{State}}
+\label{state_t}
+\end{listing}
+
+\verb|KeyState| provides \verb|next()| (one step further),
+\verb|diff(from, to)| (number of steps from \verb|from| to \verb|to|) as well
+as \verb|as_str()| and \verb|as_short_str()| (\verb|"OFF"|, \verb|"BL "|,
+\verb|"ON "|).
+
+\subsubsection*{Range, labels and single keys}
+\begin{description}
+\item[\texttt{new()} / \texttt{reset()} / \texttt{check()}] New state
+  (\verb|const|, all keys \verb|Off|, default labels) or all keys off;
+  \verb|check| validates the range.
+\item[\texttt{range()} / \texttt{set\_range(first, cnt)}] Valid key range;
+  also \verb|set_first|, \verb|set_cnt|.
+\item[\texttt{key(idx)} / \texttt{set\_key(idx, ks)}] State of a key by
+  index; \verb|Err(OutOfRange)| outside the range.
+\item[\texttt{key\_by\_label(ch)} / \texttt{set\_key\_by\_label(ch, ks)}] The
+  same by label; \verb|ch2idx(ch)| maps a label to its index.
+\item[\texttt{propagate(idx)} / \texttt{propagate\_by\_label(ch)}] Advance a
+  key by one step and set \emph{dirty}.
+\item[\texttt{label} / \texttt{labels} / \texttt{set\_label} /
+  \texttt{set\_labels}] Labels.
+\item[\texttt{is\_dirty} / \texttt{set\_dirty} / \texttt{set\_undirty} /
+  \texttt{id} / \texttt{set\_id}] Management.
+\end{description}
+
+\subsubsection*{Whole state: transfer and combine}
+\begin{description}
+\item[\texttt{get\_u32()} / \texttt{set\_u32(v)}] All keys in one
+  \verb|u32|, two bits per key (\verb|STATE_MASK|).
+\item[\texttt{to\_bytes()} / \texttt{from\_bytes(b)}] Binary format of
+  \verb|STATE_SIZE| ($36$) bytes, compatible with \verb|state_t| of emLibC
+  (\verb|REDUCED_PAYLOAD == 0|, without \verb|clabel|).
+\item[\texttt{crc()}] CRC16 over the binary format, identical to the C
+  version.
+\item[\texttt{register(\&mut history)}] Adds the CRC to a
+  \verb|CrcHistory|; \verb|true| if the state was seen before.
+\item[\texttt{copy\_from} / \texttt{set\_state}] Copy with or without range
+  check.
+\item[\texttt{is\_same(other)}] Same key states within the range.
+\item[\texttt{diff(other, \&mut diff)}] Steps per key from \verb|self| to
+  \verb|other|; \verb|true| if there are differences.
+\item[\texttt{add(diff)}] Adds steps, so that \verb|s1.add(&diff(s1, s2))|
+  yields \verb|s2| again.
+\item[\texttt{merge(input)}] Takes over changed keys from \verb|input|.
+\item[\texttt{write\_to(w, title, long)} / \texttt{Display}] Output
+  (\verb|state_print|).
+\end{description}
+
+\begin{listing}
+\begin{minted}{rust}
+let mut history = CrcHistory::new();
+let mut diff = State::new();
+if s1.diff(&s2, &mut diff)? {
+    s1.add(&diff)?;                     // s1 == s2
+}
+let known = s2.register(&mut history)?; // false the first time
+\end{minted}
+\caption{Difference, addition and history}
+\label{state_example}
+\end{listing}
+
+\subsubsection*{Differences to emLibC}
+\begin{itemize}
+\item Every access by index checks the range \verb|first .. first + cnt|.
+\item \verb|set_u32| only sets the keys; range, labels and \verb|id| are
+  kept.
+\item The history is not a global variable but a \verb|CrcHistory| passed to
+  \verb|register|.
+\end{itemize}

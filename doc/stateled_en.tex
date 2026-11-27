@@ -1,0 +1,55 @@
+\subsection{stateled}\label{stateled}\index{StateLed}
+A \verb|StateLed<P, N>| shows a \verb|State| (section \ref{state}) on a
+\verb|LedPort| with \verb|N| LEDs. On every call of \verb|show| or
+\verb|update| an internal counter advances modulo \verb|cycle_size|;
+blinking and the running light are derived from it. The functions are
+therefore called periodically, e.g.\ every 10~ms from the main loop.
+
+\begin{listing}
+\begin{minted}{rust}
+let mut line = StateLed::new(port, 50, 1); // 50 x 10 ms = 0.5 s
+line.walking(&mut delay)?;                 // running light at start-up
+loop {
+    line.show(pad.state(), SystemState::SynchronizeReady)?;
+    ticker.next().await;                   // 10 ms
+}
+\end{minted}
+\caption{Showing a key state}
+\label{stateled_example}
+\end{listing}
+
+\subsubsection*{Methods}
+\begin{description}
+\item[\texttt{new(port, cycle\_size, bli\_cnt)}] \verb|cycle_size| is the
+  blink period in calls, \verb|bli_cnt| the number of running light rounds in
+  \verb|update|.
+\item[\texttt{show(state, sync)}] LED \verb|i| shows key
+  \verb|state.first() + i|: \verb|On| = on, \verb|Off| = off,
+  \verb|Blinking| = on during the first half of the period. With
+  \verb|SynchronizeError| all LEDs blink, before \verb|Synchronize| nothing
+  happens (\verb|stateled_show|).
+\item[\texttt{update(sync)}] Running light during synchronisation: one step
+  every \verb|cycle_size| calls. Returns \verb|true| after \verb|bli_cnt|
+  rounds (\verb|stateled_update|).
+\item[\texttt{walking(delay)}] Blocking running light over all LEDs,
+  \verb|INIT_LED_TIME_MS| (100~ms) per LED.
+\item[\texttt{on} / \texttt{off} / \texttt{toggle\_pin} /
+  \texttt{dtoggle\_pin}] Single LEDs, addressed by index or by the enums
+  \verb|StateLedPin| (\verb|Led0..Led7|, \verb|Fehler|, \verb|Normal|) and
+  \verb|DebugLedPin| (\verb|Data0..Data3|, \verb|SubSlotToggle|, \dots,
+  \verb|CycleUpd|).
+\item[\texttt{set} / \texttt{set\_mask} / \texttt{toggle\_port} /
+  \texttt{all\_off} / \texttt{iterate}] Whole port.
+\item[\texttt{toggle\_polarity} / \texttt{port} / \texttt{shown\_state} /
+  \texttt{release}] Management.
+\end{description}
+
+\subsubsection*{Differences to emLibC}
+\begin{itemize}
+\item No global singleton with \verb|dev_handle_t|: every \verb|StateLed| is
+  its own object, the pins come from the user.
+\item The state to show is passed on every \verb|show| and a change is
+  shown immediately.
+\item \verb|update| counts the running light rounds correctly (C reset the
+  counter on every call).
+\end{itemize}

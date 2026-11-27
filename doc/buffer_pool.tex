@@ -1,0 +1,55 @@
+\subsection{buffer\_pool}\label{buffer_pool}\index{BufferPool}
+Ein \verb|BufferPool<N, CNT>| besitzt \verb|CNT| Puffer zu je \verb|N|
+Bytes. \verb|alloc()| vergibt einen freien Puffer und liefert dessen
+Index; über diesen wird der Puffer angesprochen (\verb|pool[idx]|). Ein
+Puffer ist wieder frei, sobald er \verb|Ready| ist, also vollständig
+gelesen, mit \verb|clear| verworfen oder mit \verb|release| zurückgegeben.
+
+Die Vergabestrategie ist der \verb|BufferType| des Pools:
+\begin{itemize}
+\item \verb|Linear|: der erste freie Puffer.
+\item \verb|Ring|: strikt reihum. Ist der nächste Puffer noch belegt, gilt
+  der Pool als voll; so bleibt die Vergabe- gleich der Verbrauchsreihenfolge
+  -- ideal als Sende-Warteschlange (Abschnitt \ref{serial}).
+\end{itemize}
+
+\begin{listing}
+\begin{minted}{rust}
+let mut pool: BufferPool<96, 4> =
+    BufferPool::new(BufferType::Linear, BufferType::Ring);
+let i = pool.alloc().ok_or(EmError::OutOfRange)?;
+pool[i].set(b"Zeile\r\n")?;
+// ... senden ...
+pool.release(i)?;
+\end{minted}
+\caption{Pool als Sende-Warteschlange}
+\label{pool_example}
+\end{listing}
+
+\subsubsection*{Methoden}
+{\sloppy
+\begin{description}
+\item[\texttt{new(line\_type, kind)}] Neuer Pool (\verb|const|).
+  \verb|line_type| ist die Organisation der einzelnen Puffer, \verb|kind|
+  die Vergabestrategie. Es gilt $0 < \mathtt{CNT} \le 255$.
+\item[\texttt{alloc()}] Freien Puffer vergeben, leeren und als \verb|Used|
+  markieren; \verb|None|, wenn keiner frei ist (\verb|buffer_pool_get|).
+\item[\texttt{release(idx)}] Puffer zurückgeben, egal ob er noch Daten
+  enthält (\verb|buffer_pool_return|).
+\item[\texttt{next\_used(after)}] Erster belegter Puffer nach \verb|after|
+  im Ring; bei einem Ring-Pool der älteste (\verb|buffer_pool_next_used|).
+\item[\texttt{get} / \texttt{get\_mut} / \texttt{iter} / Index] Zugriff.
+\item[\texttt{free\_count()} / \texttt{is\_free(idx)} / \texttt{len()}]
+  Belegung.
+\item[\texttt{write\_to(w, title)}] Übersicht aller Puffer
+  (\verb|buffer_pool_print|).
+\end{description}
+\par}
+
+\subsubsection*{Unterschiede zu emLibC}
+\begin{itemize}
+\item Kein Heap; der Pool kann in einer \verb|static| liegen.
+\item Indizes statt Zeiger: ein fremder Puffer kann nicht zurückgegeben
+  werden.
+\item \verb|write_to| gibt alle Puffer aus (C: nur den ersten).
+\end{itemize}

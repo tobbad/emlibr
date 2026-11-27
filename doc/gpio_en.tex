@@ -1,0 +1,49 @@
+\subsection{gpio}\label{gpio}\index{LedPin}\index{LedPort}
+Instead of the STM32 HAL emlibr uses the traits from
+\verb|embedded_hal::digital| \cite{embeddedhal}. The pins are configured by
+the user with their HAL and handed over; \verb|gpio| only handles the logic
+(inversion, masks).
+
+\subsubsection*{LedPin}
+\verb|LedPin<P: OutputPin>| is an output with a logical state
+(\verb|gpio_pin_t|). \verb|inv = true| means active low (LED to VCC),
+\verb|def| is the initial state.
+\begin{description}
+\item[\texttt{new(pin, inv, def)}] Take the pin and output \verb|def|.
+\item[\texttt{write(on)} / \texttt{toggle()} / \texttt{is\_on()}] Set,
+  toggle, query the logical state.
+\item[\texttt{toggle\_polarity()}] Toggle the inversion, the logical state
+  is kept.
+\item[\texttt{release()}] Returns the HAL pin.
+\end{description}
+
+\subsubsection*{LedPort}
+\verb|LedPort<P, N>| combines \verb|N| \verb|LedPin|s into a port
+(\verb|gpio_port_t|). Bit \verb|i| of a value corresponds to pin \verb|i|.
+\begin{description}
+\item[\texttt{new(pins)} / \texttt{len()}] Port from an array.
+\item[\texttt{set(val)} / \texttt{get()} / \texttt{toggle()}] Write, read,
+  toggle all pins via a bit mask.
+\item[\texttt{mask()} / \texttt{set\_mask(mask)}] Active pins (contiguous
+  mask); \verb|set| only affects these.
+\item[\texttt{pin(idx)}] Access to a single \verb|LedPin|.
+\item[\texttt{toggle\_polarity()} / \texttt{release()}] As for
+  \verb|LedPin|.
+\end{description}
+
+\begin{listing}
+\begin{minted}{rust}
+// active low (inv = true), initially off (def = false)
+let led = |p| {
+    LedPin::new(Output::new(p, Level::High, Speed::Low), true, false)
+};
+let mut port = LedPort::new([led(p.PB0.into())?, led(p.PB1.into())?]);
+port.set(0b01)?;   // LED 0 on, LED 1 off
+port.toggle()?;    // 0b10
+\end{minted}
+\caption{\texttt{LedPort} with embassy-stm32}
+\label{ledport_example}
+\end{listing}
+
+For host tests the module provides mock pins (\verb|MockPin|) and a delay
+without waiting (\verb|NoDelay|) under \verb|#[cfg(test)]|.

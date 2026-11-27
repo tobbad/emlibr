@@ -1,0 +1,67 @@
+\subsection{buffer}\label{buffer}\index{Buffer}
+Ein \verb|Buffer<N>| hält bis zu \verb|N| Bytes im eigenen Array und
+arbeitet als FIFO: \verb|set| hängt hinten an, \verb|get| liest vorne. Der
+\verb|BufferType| bestimmt die Speicherorganisation:
+\begin{itemize}
+\item \verb|Linear|: die Daten liegen immer zusammenhängend ab Index 0.
+\item \verb|Ring|: die Daten beginnen bei \verb|first| und können über das
+  Ende des Arrays an den Anfang umbrechen.
+\end{itemize}
+Zusätzlich hat jeder Puffer einen Zustand \verb|BufferState|
+(\verb|Ready| = frei, \verb|Used| = belegt) und eine \verb|id|; beides wird
+vom Pool (Abschnitt \ref{buffer_pool}) verwendet.
+
+\begin{listing}
+\begin{minted}{rust}
+let mut b = Buffer::<8>::new(BufferType::Ring);
+b.set(b"hello")?;
+let mut out = [0u8; 3];
+assert_eq!(b.get(&mut out), 3);       // "hel"
+b.set(b"world")?;                     // bricht im Ring um
+let (a, c) = b.as_slices();           // "lowor" + "ld"
+\end{minted}
+\caption{Ringpuffer}
+\label{buffer_example}
+\end{listing}
+
+\subsubsection*{Methoden}
+{\sloppy
+\begin{description}
+\item[\texttt{new(kind)}] Leerer Puffer (\verb|const|, auch in
+  \verb|static|). Ersetzt \verb|buffer_new|/\verb|buffer_init|.
+\item[\texttt{size} / \texttt{used} / \texttt{writeable} / \texttt{is\_empty}]
+  Kapazität, belegte und freie Bytes.
+\item[\texttt{set(data)} / \texttt{push(byte)}] Hängt Daten an;
+  \verb|Err(OutOfRange)|, wenn sie nicht passen (\verb|buffer_set|,
+  \verb|buffer_add_char|).
+\item[\texttt{pop()}] Entfernt das zuletzt angehängte Byte (Backspace).
+\item[\texttt{get(out)}] Liest bis zu \verb|out.len()| Bytes vorne heraus
+  und liefert die Anzahl (\verb|buffer_get|).
+\item[\texttt{as\_slices()} / \texttt{contiguous()} / \texttt{consume(n)}]
+  Zero-Copy-Zugriff: die Daten als ein oder zwei Slices bzw.\ der
+  zusammenhängende Anfang; \verb|consume| verwirft \verb|n| gelesene Bytes
+  (\verb|buffer_get_till_end|).
+\item[\texttt{transfer\_to(\&mut other)}] Hängt den gesamten Inhalt an einen
+  anderen Puffer an und leert die Quelle.
+\item[\texttt{strip()} / \texttt{to\_lower()}] Entfernt Leerraum an den
+  Rändern bzw.\ wandelt in Kleinbuchstaben.
+\item[\texttt{clear()} / \texttt{reset()}] Leert den Puffer; \verb|reset|
+  nullt zusätzlich den Speicher.
+\item[\texttt{claim()} / \texttt{state()} / \texttt{id()}] Pool-Verwaltung.
+\item[\texttt{write\_to(w, title)}] Ausgabe mit Hexdump
+  (\verb|buffer_print|). Zusätzlich implementiert \verb|Buffer|
+  \verb|fmt::Write|, sodass mit \verb|write!| hineingeschrieben werden kann.
+\end{description}
+\par}
+
+\subsubsection*{Unterschiede zu emLibC}
+\begin{itemize}
+\item Kein \verb|buffer_new|/\verb|buffer_free|: die Grösse ist ein Const
+  Generic.
+\item Ein teilweises \verb|get| aus einem linearen Puffer verschiebt den
+  Rest an den Anfang (C las beim nächsten Mal wieder ab 0).
+\item \verb|clear| setzt bei linearen Puffern \verb|first| auf 0.
+\item \verb|transfer_to| hängt immer an das Ziel an.
+\item \verb|strip| und \verb|to_lower| arbeiten auch auf umgebrochenen
+  Ringdaten.
+\end{itemize}

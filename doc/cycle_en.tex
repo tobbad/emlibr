@@ -1,0 +1,112 @@
+\subsection{cycle}\label{cycle}\index{Cycle}
+The module \verb|cycle| manages the time slot cycle used to synchronise
+several devices. A frame cycle consists of \verb|CYCLE_SLOT_CNT| ($16$)
+slots of \verb|CYCLE_SUB_SLOT_CNT| ($16$) sub-slots each, together
+\verb|CYCLE_MODULO| $= 256$ ticks. The position is packed into one byte:
+upper nibble = slot, lower nibble = sub-slot (e.g.\ \verb|0xDF| $\to$
+slot 13, sub-slot 15).
+
+\verb|Cycle::increment()| is called once per sub-slot, typically from a
+timer interrupt. On the step from slot 15 to slot 0 \verb|cycle()| counts
+up by one.
+
+\begin{listing}
+\begin{minted}{rust}
+pub enum DevRole { NotSet, Slave, Master }
+
+// tx_ss, rx_ss, postrx, keep-alive counter
+let mut c = Cycle::new(-5, -2, 3, 12);
+c.set_my_slot(3)?;              // own slot
+c.set_state(SystemState::Synchronize)?;
+c.increment();                  // takes over the state
+c.set_role(DevRole::Slave)?;
+c.set_slot(5)?;                 // frame from slot 5
+c.increment();                  // jump to 5*16-2, +1
+\end{minted}
+\caption{Synchronisation as slave}
+\label{cycle_example}
+\end{listing}
+
+\subsubsection*{Synchronisation}
+Changes are \emph{scheduled} and only applied in the next \verb|increment|,
+so they always take effect in step with the timer:
+\begin{itemize}
+\item \verb|set_state(s)| schedules a \verb|SystemState|;
+  \verb|Synchronize| becomes \verb|SynchronizeReady| when applied.
+  \verb|sync_ok()| is true from \verb|Synchronize| on; only then does the
+  position run.
+\item \verb|set_role(role)| sets the role once.
+\item \verb|set_slot(rx_slot)| is called when a frame from slot
+  \verb|rx_slot| is received:
+  \begin{itemize}
+  \item \textbf{Master}: one-shot claim; \verb|rx_slot| becomes own and
+    master slot, on the next tick the position jumps to the start of the
+    slot. Further claims are rejected.
+  \item \textbf{Slave}, first frame: reset the position, take \verb|rx_slot|
+    as master and jump to $\mathtt{rx\_slot} \cdot 16 + \mathtt{rx\_ss}$.
+  \item \textbf{Slave}, further frames: only frames of the master are
+    accepted. They follow the master's phase -- the slave's crystal drifts --
+    and reset the watchdog.
+  \end{itemize}
+  The first claim sets the cycle counter to 0.
+\item \verb|sync_applied()| reports that a scheduled jump was executed (in
+  C the LED \verb|cycle_upd|).
+\end{itemize}
+
+\subsubsection*{Role watchdog}
+The role ages once per frame cycle. A slave that receives no frame from its
+master for \verb|CYCLE_SLAVE_LOOSE_CYCLE_CNT| ($36$) frame cycles loses its
+role; the next frame of the master restores it after another
+\verb|set_role|. A master keeps its role (\verb|reset_role| only affects
+slaves, as in emLibC).
+
+\subsubsection*{Methods}
+\begin{description}
+\item[\texttt{new(tx\_ss, rx\_ss, postrx, ka\_cnt)}] New cycle
+  (\verb|const|, \verb|cycle_init|). \verb|tx_ss|/\verb|rx_ss| are the
+  transmit and receive offsets in sub-slots.
+\item[\texttt{reset()} / \texttt{reset\_subslot()}] Reset position and
+  watchdog; own slot, role, cycle and state are kept.
+\item[\texttt{sub\_slot} / \texttt{act\_slot} / \texttt{act\_sub\_slot} /
+  \texttt{cycle}] Current position.
+\item[\texttt{difference(rx\_slot)}] Distance in sub-slots to the window of
+  \verb|rx_slot|: $<0$ before, $0$ inside, $>0$ after; the shorter way round
+  the ring wins, $|d| \le$ \verb|CYCLE_DIFF_MAX| ($120$).
+\item[\texttt{do\_send()}] Sending allowed: always without an own slot,
+  otherwise in the last $|\mathtt{tx\_ss}|$ sub-slots before the own slot.
+\item[\texttt{ask\_set()}] True if a frame cycle was completed since the
+  last call.
+\item[\texttt{slot} / \texttt{set\_my\_slot} / \texttt{master} /
+  \texttt{set\_master} / \texttt{slot\_is\_master}] Slots as
+  \verb|Option<u8>|; \verb|check_slot(s)| checks for odd 1..15.
+\item[\texttt{reset\_ka} / \texttt{dec\_ka} / \texttt{is\_ka}] Keep-alive
+  counter: \verb|is_ka()| is true when a keep-alive is due.
+\item[\texttt{set\_idx} / \texttt{idx\_increment} /
+  \texttt{master\_once\_in\_cycle}] Index for ``once per cycle'', reset
+  to 0 on every new frame cycle.
+\item[\texttt{sscnt\_init} / \texttt{sscnt\_start} / \texttt{sscnt\_stop} /
+  \texttt{sscnt}] Counts the sub-slots between start and stop, separately
+  for \verb|Measure::RadioTx| and \verb|RadioRx|; \verb|None| after an
+  overflow.
+\item[\texttt{write\_text(w, text, extra)}] Line with text (brought to
+  \verb|CYCLE_POSITION| characters) and position, e.g.\
+  \verb|Ready to send         (c:   42, d, f)|.
+\item[\texttt{Display} / \texttt{write\_to(w, title)}] Position as
+  \verb|(c:%5d, %x, %x)| or detailed output (\verb|cycle_print|).
+\end{description}
+
+\subsubsection*{Differences to emLibC}
+\begin{itemize}
+\item No global variables \verb|cycle|/\verb|mcycle| and no timer handle:
+  the user owns the \verb|Cycle| (e.g.\ in a \verb|critical_section::Mutex|)
+  and calls \verb|increment| from their timer.
+\item LED debugging (\verb|OPTION_SHOW_TIMING|) and \verb|rb_system.doSend|
+  belong to the application; \verb|sync_applied()| replaces the LED
+  \verb|cycle_upd|.
+\item \verb|cycle_timer_add| (disabled in C) and \verb|cycle_master_seen|
+  (only declared in C) are missing.
+\item \verb|set_idx| returns \verb|Ok| for a valid index (C: always
+  \verb|EM_ERR|), \verb|set_master| returns \verb|Err| for an invalid slot.
+\item The sub-slot measurement detects an overflow and flags the error of
+  the TX counter correctly (C: on the RX counter).
+\end{itemize}

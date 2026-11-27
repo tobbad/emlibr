@@ -1,0 +1,102 @@
+\subsection{state}\label{state}\index{State}
+Ein \verb|State| ist die zentrale Datenstruktur: er hält für bis zu
+\verb|MAX_STATE_CNT| ($16$) Tasten je einen \verb|KeyState| und ein Label
+sowie den gültigen Bereich \verb|first .. first + cnt|. Er wird zwischen den
+Eingabegeräten (Abschnitt \ref{xpad}) ausgetauscht und auf der LED-Zeile
+(Abschnitt \ref{stateled}) angezeigt.
+
+Der zentrale Mechanismus ist \verb|propagate()|\index{propagate}: ein
+Tastendruck schaltet den Zustand zyklisch weiter
+($\mathtt{Off} \to \mathtt{Blinking} \to \mathtt{On} \to \mathtt{Off}$) und
+markiert den \verb|State| als \emph{dirty}.
+
+\begin{listing}
+\begin{minted}{rust}
+#[repr(u8)]
+pub enum KeyState { Off = 0, Blinking = 1, On = 2 }
+
+pub struct State {
+    first: u8,                      // erste gültige Taste
+    cnt: u8,                        // Anzahl gültiger Tasten
+    dirty: bool,                    // Änderung seit undirty()
+    id: u8,                         // Sende-Zähler
+    keys: [KeyState; MAX_STATE_CNT],
+    label: [u8; MAX_STATE_CNT],     // Standard: "0123456789ABCDEF"
+}
+\end{minted}
+\caption{\texttt{KeyState} und \texttt{State}}
+\label{state_t}
+\end{listing}
+
+\verb|KeyState| bietet \verb|next()| (einen Schritt weiter),
+\verb|diff(from, to)| (Anzahl Schritte von \verb|from| nach \verb|to|) sowie
+\verb|as_str()| und \verb|as_short_str()| (\verb|"OFF"|, \verb|"BL "|,
+\verb|"ON "|).
+
+\subsubsection*{Bereich, Labels und Einzeltasten}
+{\sloppy
+\begin{description}
+\item[\texttt{new()} / \texttt{reset()} / \texttt{check()}] Neuer State
+  (\verb|const|, alle Tasten \verb|Off|, Standardlabels) bzw.\ alle Tasten
+  aus; \verb|check| prüft den Bereich.
+\item[\texttt{range()} / \texttt{set\_range(first, cnt)}] Gültiger
+  Tastenbereich; dazu \verb|set_first|, \verb|set_cnt|.
+\item[\texttt{key(idx)} / \texttt{set\_key(idx, ks)}] Zustand einer Taste
+  über den Index; \verb|Err(OutOfRange)| ausserhalb des Bereichs.
+\item[\texttt{key\_by\_label(ch)} / \texttt{set\_key\_by\_label(ch, ks)}]
+  Dasselbe über das Label; \verb|ch2idx(ch)| bildet ein Label auf den
+  Index ab.
+\item[\texttt{propagate(idx)} / \texttt{propagate\_by\_label(ch)}] Taste
+  einen Schritt weiterschalten und \emph{dirty} setzen.
+\item[\texttt{label} / \texttt{labels} / \texttt{set\_label} /
+  \texttt{set\_labels}] Beschriftung.
+\item[\texttt{is\_dirty} / \texttt{set\_dirty} / \texttt{set\_undirty} /
+  \texttt{id} / \texttt{set\_id}] Verwaltung.
+\end{description}
+\par}
+
+\subsubsection*{Ganzer Zustand: Übertragen und Kombinieren}
+{\sloppy
+\begin{description}
+\item[\texttt{get\_u32()} / \texttt{set\_u32(v)}] Alle Tasten in einem
+  \verb|u32|, zwei Bit pro Taste (\verb|STATE_MASK|).
+\item[\texttt{to\_bytes()} / \texttt{from\_bytes(b)}] Binärformat mit
+  \verb|STATE_SIZE| ($36$) Byte, kompatibel zu \verb|state_t| aus emLibC
+  (\verb|REDUCED_PAYLOAD == 0|, ohne \verb|clabel|).
+\item[\texttt{crc()}] CRC16 über das Binärformat, identisch zur C-Version.
+\item[\texttt{register(\&mut history)}] Trägt die CRC in eine
+  \verb|CrcHistory| ein; \verb|true|, wenn der Zustand schon gesehen wurde.
+\item[\texttt{copy\_from} / \texttt{set\_state}] Kopieren mit bzw.\ ohne
+  Bereichsprüfung.
+\item[\texttt{is\_same(other)}] Gleiche Tastenzustände im Bereich.
+\item[\texttt{diff(other, \&mut diff)}] Schritte je Taste von \verb|self|
+  nach \verb|other|; \verb|true|, wenn es Unterschiede gibt.
+\item[\texttt{add(diff)}] Addiert Schritte, sodass
+  \verb|s1.add(&diff(s1, s2))| wieder \verb|s2| ergibt.
+\item[\texttt{merge(input)}] Übernimmt geänderte Tasten aus \verb|input|.
+\item[\texttt{write\_to(w, title, long)} / \texttt{Display}] Ausgabe
+  (\verb|state_print|).
+\end{description}
+\par}
+
+\begin{listing}
+\begin{minted}{rust}
+let mut history = CrcHistory::new();
+let mut diff = State::new();
+if s1.diff(&s2, &mut diff)? {
+    s1.add(&diff)?;                     // s1 == s2
+}
+let known = s2.register(&mut history)?; // false beim ersten Mal
+\end{minted}
+\caption{Differenz, Addition und History}
+\label{state_example}
+\end{listing}
+
+\subsubsection*{Unterschiede zu emLibC}
+\begin{itemize}
+\item Alle Zugriffe per Index prüfen den Bereich \verb|first .. first + cnt|.
+\item \verb|set_u32| setzt nur die Tasten; Bereich, Labels und \verb|id|
+  bleiben erhalten.
+\item Die History ist keine globale Variable, sondern eine
+  \verb|CrcHistory|, die an \verb|register| übergeben wird.
+\end{itemize}

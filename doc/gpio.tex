@@ -1,0 +1,53 @@
+\subsection{gpio}\label{gpio}\index{LedPin}\index{LedPort}
+Statt der STM32-HAL verwendet emlibr die Traits aus
+\verb|embedded_hal::digital| \cite{embeddedhal}. Die Pins werden vom
+Anwender mit seiner HAL konfiguriert und übergeben; \verb|gpio| kümmert
+sich nur um die Logik (Inversion, Masken).
+
+\subsubsection*{LedPin}
+\verb|LedPin<P: OutputPin>| ist ein Ausgang mit logischem Zustand
+(\verb|gpio_pin_t|). \verb|inv = true| bedeutet aktiv low (LED gegen VCC),
+\verb|def| ist der Startzustand.
+{\sloppy
+\begin{description}
+\item[\texttt{new(pin, inv, def)}] Pin übernehmen und \verb|def| ausgeben.
+\item[\texttt{write(on)} / \texttt{toggle()} / \texttt{is\_on()}] Logischen
+  Zustand setzen, umschalten, abfragen.
+\item[\texttt{toggle\_polarity()}] Inversion umschalten, der logische
+  Zustand bleibt.
+\item[\texttt{release()}] Gibt den HAL-Pin zurück.
+\end{description}
+\par}
+
+\subsubsection*{LedPort}
+\verb|LedPort<P, N>| fasst \verb|N| \verb|LedPin| zu einem Port zusammen
+(\verb|gpio_port_t|). Bit \verb|i| eines Werts entspricht Pin \verb|i|.
+{\sloppy
+\begin{description}
+\item[\texttt{new(pins)} / \texttt{len()}] Port aus einem Array.
+\item[\texttt{set(val)} / \texttt{get()} / \texttt{toggle()}] Alle Pins
+  über eine Bitmaske schreiben, lesen, umschalten.
+\item[\texttt{mask()} / \texttt{set\_mask(mask)}] Aktive Pins
+  (zusammenhängende Maske); \verb|set| wirkt nur auf diese.
+\item[\texttt{pin(idx)}] Zugriff auf einen einzelnen \verb|LedPin|.
+\item[\texttt{toggle\_polarity()} / \texttt{release()}] Wie bei
+  \verb|LedPin|.
+\end{description}
+\par}
+
+\begin{listing}
+\begin{minted}{rust}
+// aktiv low (inv = true), Start aus (def = false)
+let led = |p| {
+    LedPin::new(Output::new(p, Level::High, Speed::Low), true, false)
+};
+let mut port = LedPort::new([led(p.PB0.into())?, led(p.PB1.into())?]);
+port.set(0b01)?;   // LED 0 ein, LED 1 aus
+port.toggle()?;    // 0b10
+\end{minted}
+\caption{\texttt{LedPort} mit embassy-stm32}
+\label{ledport_example}
+\end{listing}
+
+Für Host-Tests stellt das Modul unter \verb|#[cfg(test)]| Mock-Pins
+(\verb|MockPin|) und eine Verzögerung ohne Wartezeit (\verb|NoDelay|) bereit.

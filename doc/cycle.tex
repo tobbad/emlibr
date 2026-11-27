@@ -1,0 +1,117 @@
+\subsection{cycle}\label{cycle}\index{Cycle}
+Das Modul \verb|cycle| verwaltet den Zeitschlitz-Zyklus, über den sich
+mehrere Geräte synchronisieren. Ein Rahmenzyklus besteht aus
+\verb|CYCLE_SLOT_CNT| ($16$) Slots zu je \verb|CYCLE_SUB_SLOT_CNT| ($16$)
+Sub-Slots, zusammen \verb|CYCLE_MODULO| $= 256$ Ticks. Die Position ist in
+einem Byte gepackt: oberes Nibble = Slot, unteres Nibble = Sub-Slot
+(z.B.\ \verb|0xDF| $\to$ Slot 13, Sub-Slot 15).
+
+\verb|Cycle::increment()| wird einmal pro Sub-Slot aufgerufen,
+typischerweise aus einem Timer-Interrupt. Beim Übergang von Slot 15 auf
+Slot 0 zählt \verb|cycle()| eins weiter.
+
+\begin{listing}
+\begin{minted}{rust}
+pub enum DevRole { NotSet, Slave, Master }
+
+// tx_ss, rx_ss, postrx, Keep-Alive-Zähler
+let mut c = Cycle::new(-5, -2, 3, 12);
+c.set_my_slot(3)?;              // eigener Slot
+c.set_state(SystemState::Synchronize)?;
+c.increment();                  // übernimmt den Zustand
+c.set_role(DevRole::Slave)?;
+c.set_slot(5)?;                 // Frame aus Slot 5
+c.increment();                  // Sprung auf 5*16-2, +1
+\end{minted}
+\caption{Synchronisation als Slave}
+\label{cycle_example}
+\end{listing}
+
+\subsubsection*{Synchronisation}
+Änderungen werden \emph{vorgemerkt} und erst im nächsten \verb|increment|
+übernommen, sodass sie immer im Takt des Timers wirken:
+\begin{itemize}
+\item \verb|set_state(s)| merkt einen \verb|SystemState| vor;
+  \verb|Synchronize| wird beim Übernehmen zu \verb|SynchronizeReady|.
+  \verb|sync_ok()| ist ab \verb|Synchronize| wahr; erst dann läuft die
+  Position.
+\item \verb|set_role(role)| setzt die Rolle einmalig.
+\item \verb|set_slot(rx_slot)| wird beim Empfang eines Frames aus Slot
+  \verb|rx_slot| aufgerufen:
+  \begin{itemize}
+  \item \textbf{Master}: einmaliger Claim; \verb|rx_slot| wird eigener und
+    Master-Slot, beim nächsten Tick springt die Position an den Anfang des
+    Slots. Weitere Claims werden abgelehnt.
+  \item \textbf{Slave}, erster Frame: Position zurücksetzen, \verb|rx_slot|
+    als Master übernehmen und auf $\mathtt{rx\_slot} \cdot 16 +
+    \mathtt{rx\_ss}$ springen.
+  \item \textbf{Slave}, weitere Frames: nur Frames des Masters werden
+    angenommen. Sie ziehen die Phase nach -- der Quarz des Slaves driftet --
+    und setzen den Watchdog zurück.
+  \end{itemize}
+  Beim ersten Claim wird der Zykluszähler auf 0 gesetzt.
+\item \verb|sync_applied()| meldet, dass ein vorgemerkter Sprung
+  ausgeführt wurde (in C die LED \verb|cycle_upd|).
+\end{itemize}
+
+\subsubsection*{Rollen-Watchdog}
+Einmal pro Rahmenzyklus altert die Rolle. Ein Slave, der
+\verb|CYCLE_SLAVE_LOOSE_CYCLE_CNT| ($36$) Rahmenzyklen keinen Frame seines
+Masters erhält, verliert seine Rolle; der nächste Frame des Masters holt sie
+nach einem erneuten \verb|set_role| zurück. Ein Master behält seine Rolle
+(\verb|reset_role| wirkt wie in emLibC nur auf Slaves).
+
+\subsubsection*{Methoden}
+{\sloppy
+\begin{description}
+\item[\texttt{new(tx\_ss, rx\_ss, postrx, ka\_cnt)}] Neuer Zyklus
+  (\verb|const|, \verb|cycle_init|). \verb|tx_ss|/\verb|rx_ss| sind die
+  Sende- und Empfangs-Offsets in Sub-Slots.
+\item[\texttt{reset()} / \texttt{reset\_subslot()}] Position und Watchdog
+  zurücksetzen; eigener Slot, Rolle, Zyklus und Zustand bleiben.
+\item[\texttt{sub\_slot} / \texttt{act\_slot} / \texttt{act\_sub\_slot} /
+  \texttt{cycle}] Aktuelle Position.
+\item[\texttt{difference(rx\_slot)}] Abstand in Sub-Slots zum Fenster von
+  \verb|rx_slot|: $<0$ davor, $0$ innerhalb, $>0$ danach; der kürzere Weg im
+  Ring gewinnt, $|d| \le$ \verb|CYCLE_DIFF_MAX| ($120$).
+\item[\texttt{do\_send()}] Senden erlaubt: ohne eigenen Slot immer, sonst in
+  den letzten $|\mathtt{tx\_ss}|$ Sub-Slots vor dem eigenen Slot.
+\item[\texttt{ask\_set()}] Wahr, wenn seit dem letzten Aufruf ein
+  Rahmenzyklus abgeschlossen wurde.
+\item[\texttt{slot} / \texttt{set\_my\_slot} / \texttt{master} /
+  \texttt{set\_master} / \texttt{slot\_is\_master}] Slots als
+  \verb|Option<u8>|; \verb|check_slot(s)| prüft auf ungerade 1..15.
+\item[\texttt{reset\_ka} / \texttt{dec\_ka} / \texttt{is\_ka}]
+  Keep-Alive-Zähler: \verb|is_ka()| ist wahr, wenn ein Keep-Alive fällig
+  ist.
+\item[\texttt{set\_idx} / \texttt{idx\_increment} /
+  \texttt{master\_once\_in\_cycle}] Index für \glqq{}einmal pro
+  Zyklus\grqq{}, wird bei jedem neuen Rahmenzyklus auf 0 gesetzt.
+\item[\texttt{sscnt\_init} / \texttt{sscnt\_start} / \texttt{sscnt\_stop} /
+  \texttt{sscnt}] Zählt die Sub-Slots zwischen Start und Stopp, getrennt
+  für \verb|Measure::RadioTx| und \verb|RadioRx|; \verb|None| nach einem
+  Überlauf.
+\item[\texttt{write\_text(w, text, extra)}] Zeile mit Text (auf
+  \verb|CYCLE_POSITION| Zeichen gebracht) und Position, z.B.\
+  \verb|Ready to send         (c:   42, d, f)|.
+\item[\texttt{Display} / \texttt{write\_to(w, title)}] Position als
+  \verb|(c:%5d, %x, %x)| bzw.\ ausführliche Ausgabe (\verb|cycle_print|).
+\end{description}
+\par}
+
+\subsubsection*{Unterschiede zu emLibC}
+\begin{itemize}
+\item Keine globalen Variablen \verb|cycle|/\verb|mcycle| und kein
+  Timer-Handle: der Anwender besitzt den \verb|Cycle| (z.B.\ in einem
+  \verb|critical_section::Mutex|) und ruft \verb|increment| aus seinem Timer
+  auf.
+\item LED-Debugging (\verb|OPTION_SHOW_TIMING|) und \verb|rb_system.doSend|
+  gehören zur Anwendung; \verb|sync_applied()| ersetzt die LED
+  \verb|cycle_upd|.
+\item \verb|cycle_timer_add| (in C deaktiviert) und \verb|cycle_master_seen|
+  (in C nur deklariert) fehlen.
+\item \verb|set_idx| liefert bei gültigem Index \verb|Ok| (C: immer
+  \verb|EM_ERR|), \verb|set_master| bei ungültigem Slot \verb|Err|.
+\item Die Sub-Slot-Messung erkennt einen Überlauf und setzt den Fehler des
+  TX-Zählers korrekt (C: beim RX-Zähler).
+\end{itemize}

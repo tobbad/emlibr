@@ -1,0 +1,95 @@
+\subsection{xpad}\label{xpad}\index{Keyboard}\index{XScan}\index{EightKey}
+The module \verb|xpad| contains the debounced keyboards and the trait
+\verb|Keyboard| (\verb|kybd_t|) shared by all input devices:
+\begin{itemize}
+\item \verb|XScan<O, I, S, Z>|: matrix with \verb|S| columns (outputs) and
+  \verb|Z| rows (inputs with pull-up), e.g.\ the 4$\times$4 keypad.
+\item \verb|EightKey<I, N>|: \verb|N| keys connected directly to GND.
+\item \verb|SerialCore|: the terminal (section \ref{serial}).
+\end{itemize}
+When a key press is detected stably, the key in the internal \verb|State|
+is advanced with \verb|propagate|.
+
+\subsubsection*{The Keyboard trait}
+\begin{listing}
+\begin{minted}{rust}
+pub enum KeyboardType { XScan, EightKey, Terminal }
+
+pub trait Keyboard {
+    fn kind(&self) -> KeyboardType;
+    /// label of a newly pressed key
+    fn scan<D: DelayNs>(&mut self, delay: &mut D)
+        -> EmResult<Option<u8>>;
+    fn state(&self) -> &State;
+    fn state_mut(&mut self) -> &mut State;
+    // with default implementation:
+    fn reset(&mut self);
+    fn state_into(&self, out: &mut State) -> EmResult;
+    fn set_state(&mut self, from: &State);
+    fn diff(&self, reference: &State, diff: &mut State)
+        -> EmResult<bool>;
+    fn add(&mut self, add: &State) -> EmResult<bool>;
+    fn is_dirty(&self) -> bool;
+    fn undirty(&mut self);
+}
+\end{minted}
+\caption{Trait \texttt{Keyboard}}
+\label{keyboard_trait}
+\end{listing}
+
+A program can thus treat all devices alike (listing \ref{poll_example}):
+call \verb|scan| periodically, process the new state on \verb|is_dirty()|
+and acknowledge it with \verb|undirty()|.
+
+\begin{listing}
+\begin{minted}{rust}
+fn poll<K: Keyboard, D: DelayNs>(kb: &mut K, d: &mut D) -> EmResult {
+    if let Some(lbl) = kb.scan(d)? {
+        let ks = kb.state().key_by_label(lbl)?;
+        sprintln!("key '{}' -> {:?}", lbl as char, ks);
+    }
+    if kb.is_dirty() {
+        kb.undirty();
+    }
+    Ok(())
+}
+\end{minted}
+\caption{Generic polling of a keyboard}
+\label{poll_example}
+\end{listing}
+
+\subsubsection*{Debouncing}
+Every key has a \verb|Key|\index{Key} (\verb|mkey_t|).
+\verb|Key::update(pressed)| returns \verb|Some(pressed)| as soon as more than
+\verb|STABLE_CNT| ($5$) equal samples have followed a change. At a sampling
+period of 10~ms this gives about 60~ms debounce time.
+
+\subsubsection*{XScan}
+\begin{description}
+\item[\texttt{new(columns, rows)} / \texttt{with\_labels(\dots, labels)}]
+  Matrix with the labels \verb|XSCAN_LABELS| (\verb|"123A456B789C0FED"|) or
+  own labels; $S \cdot Z \le 16$.
+\item[\texttt{scan(delay)}] Pulls each column low in turn, waits
+  \verb|SETTLE_TIME_US| (1000~$\mu$s, changeable with
+  \verb|set_settle_time_us|) and reads all rows; key $s + z \cdot S$
+  (\verb|xpad_spalten_scan|).
+\item[\texttt{is\_pressed(row, column)} / \texttt{release()}] Debounced
+  state, return the pins.
+\end{description}
+
+\subsubsection*{EightKey}
+\begin{description}
+\item[\texttt{new(pins)} / \texttt{with\_labels(pins, labels)}] Up to 16 keys
+  with the labels \verb|EIGHT_LABELS| (\verb|"12345678"|).
+\item[\texttt{set\_active\_low(b)}] Pressed = low (default) or high.
+\item[\texttt{is\_pressed(idx)} / \texttt{release()}] As above.
+\end{description}
+
+\subsubsection*{Differences to emLibC}
+\begin{itemize}
+\item Pins come from the user as embedded-hal pins, no global array.
+\item The state is advanced on \emph{press} (in C with pull-up inputs in
+  effect on release).
+\item \verb|scan| returns the label of the newly pressed key (C: partly a
+  bit mask, partly an index).
+\end{itemize}

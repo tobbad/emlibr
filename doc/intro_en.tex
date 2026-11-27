@@ -1,0 +1,74 @@
+\subsection{Introduction}\label{intro}
+emlibr\index{emlibr} is the Rust port of the embedded library emLibC
+\cite{emlibc}. It provides the same services -- buffers, key states, LED
+display, keyboards and a serial console -- for bare-metal microcontrollers
+and is published on GitHub \cite{emlibr}. This document only describes the
+modules that are already implemented in emlibr.
+
+The design follows these decisions:
+\begin{itemize}
+\item {\bf \verb|no_std|, no heap:} The library only needs \verb|core|.
+  Sizes such as buffer length or number of pins are \emph{const generics}
+  (e.g.\ \verb|Buffer<N>|); every object can live on the stack or in a
+  \verb|static| \cite{rustbook,embeddedbook}.
+\item {\bf Hardware via embedded-hal 1.0:} GPIO and delays are accessed via
+  the traits \verb|OutputPin|, \verb|InputPin| and \verb|DelayNs| from
+  embedded-hal \cite{embeddedhal}. The user configures the pins with their
+  HAL and hands them over; emlibr only contains the logic. For the
+  STM32L476RG there are ready-made default devices based on embassy-stm32
+  \cite{embassy} (section \ref{defaults}).
+\item {\bf Errors as \verb|Result|:} Instead of \verb|em_msg| functions
+  return \verb|EmResult<T>| (section \ref{common}). Invalid indices are
+  always checked.
+\item {\bf Uniform names:} \verb|module_function(obj, ...)| becomes the
+  method \verb|obj.function(...)|; \verb|xx_print()| becomes
+  \verb|write_to(&mut w, ...)| on any \verb|fmt::Write|, often together with
+  \verb|Display|.
+\item {\bf Differences to emLibC:} Every module documents deliberate
+  deviations in a section \emph{Differences to emLibC}, both in the source
+  (\verb|cargo doc|, in German) and in this document.
+\end{itemize}
+
+\subsubsection*{Modules}
+\begin{center}\small
+\begin{tabular}{llL{5.2cm}}
+\toprule
+Module & emLibC & Content \\
+\midrule
+\verb|common|      & \verb|common.h|              & Error type, CRC16, hex dump, helpers \\
+\verb|cycle|       & \verb|cycle.h|               & Time slot cycle, master/slave \\
+\verb|buffer|      & \verb|buffer.h|              & Linear/ring buffer \verb|Buffer<N>| \\
+\verb|buffer_pool| & \verb|buffer_pool.h|         & Buffer pool \verb|BufferPool<N, CNT>| \\
+\verb|state|       & \verb|state.h|               & Key states \verb|State|, \verb|KeyState| \\
+\verb|gpio|        & \verb|gpio_port.h|           & \verb|LedPin|, \verb|LedPort| \\
+\verb|stateled|    & \verb|stateled.h|            & LED line showing a \verb|State| \\
+\verb|xpad|        & \verb|xpad.h|, \verb|keyboard.h| & Key matrix, 8-key pad \\
+\verb|serial|      & \verb|wire/serial.h|         & Console, \verb|sprintln!| \\
+\verb|defaults|    & default pins                 & Devices for the STM32L476RG \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsubsection*{Features}
+\begin{center}\small
+\begin{tabular}{lL{8cm}}
+\toprule
+Feature & Content \\
+\midrule
+\verb|cortex-m|    & \verb|common::in_interrupt()| \\
+\verb|stm32l4|     & \verb|common::board_get_unique_id()| \\
+\verb|stm32l476rg| & Module \verb|defaults| (embassy-stm32), includes both of the above \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsubsection*{Usage}
+emlibr is included as a git submodule or directly from GitHub
+(\verb|edition = "2024"|):
+\begin{minted}{toml}
+[dependencies.emlibr]
+git      = "https://github.com/tobbad/emlibr"
+features = ["stm32l476rg"]
+\end{minted}
+The logic of all modules is tested on the host (\verb|cargo test|); for this
+\verb|gpio| provides mock pins and a delay without waiting.

@@ -1,0 +1,143 @@
+\subsection{serial}\label{serial}\index{serial}\index{SerialCore}
+Das Modul \verb|serial| ist die serielle Konsole. Wie in emLibC erfüllt es
+zwei Aufgaben: Es ersetzt \verb|printf| (Makros \verb|sprint!| und
+\verb|sprintln!|) und ist selbst eine Tastatur (Abschnitt \ref{xpad}), die
+empfangene Zahlen als Tastendrücke in einen \verb|State| überführt.
+
+\verb|SerialCore<POOL>| enthält die gesamte Logik von \verb|serial.c| ohne
+Hardware. Die UART-Anbindung (HAL, DMA, Interrupts) liegt beim Anwender; sie
+holt fertige Zeilen ab und meldet empfangene Daten (Abbildung im Listing
+\ref{serial_glue}). So ist das Modul auf dem Host testbar und mit jeder HAL
+nutzbar.
+
+\subsubsection*{Betriebsarten}
+\verb|PrintMode| ist eine Bitmaske mit denselben Werten wie \verb|print_e|
+(Listing \ref{print_mode}); gesetzt mit \verb|set_mode()|.
+
+\begin{listing}
+\begin{minted}{rust}
+PrintMode::RAW                      // 0x001
+PrintMode::TIMESTAMP                // 0x002  "%010ld: " vor jeder Zeile
+PrintMode::GAP_DETECT               // 0x004  " %x " laufender Index
+PrintMode::ONE_SHOT                 // 0x008
+PrintMode::USE_UART                 // 0x010  sonst wird nichts gesendet
+PrintMode::USE_DMA_RX               // 0x020  informativ
+PrintMode::USE_DMA_TX               // 0x040  informativ
+PrintMode::USE_USB                  // 0x080  (nicht unterstützt)
+PrintMode::MEASURE_BYTE_PER_SECONDS // 0x100  nur zählen, nicht senden
+\end{minted}
+\caption{Ausgabe-Betriebsarten \texttt{PrintMode}}
+\label{print_mode}
+\end{listing}
+
+\subsubsection*{Ausgabe}
+\verb|SerialCore| implementiert \verb|fmt::Write|. Text wird wie bei
+newlib-\verb|stdout| zeilenweise gesammelt; jedes \verb|'\n'| schliesst
+eine Zeile ab (\verb|serial_formatOut|):
+\begin{enumerate}
+\item optional Zeitstempel (\verb|TIMESTAMP|, Zeitquelle mit
+  \verb|set_tick(fn() -> u32)|) und Gap-Index (\verb|GAP_DETECT|, modulo
+  \verb|0x40|) voranstellen,
+\item \verb|'\n'| in \verb|"\r\n"| umwandeln,
+\item auf \verb|TX_BUFFER_SIZE| ($96$) Byte kürzen; gekürzte Zeilen enden
+  mit \verb|"?\r\n"| und erhöhen \verb|overflow()|,
+\item in den Ring-Pool (\verb|POOL_SIZE| $= 90$ Zeilen) stellen; ist er
+  voll, wird die Zeile verworfen und \verb|overflow()| erhöht,
+\item die mit \verb|set_tx_notify(fn())| gesetzte Funktion aufrufen, z.B.\
+  um den Sende-Task zu wecken.
+\end{enumerate}
+\verb|flush_line()| gibt eine angefangene Zeile ohne Zeilenende aus
+(\verb|fflush|). \verb|byte_per_second()| liefert die seit dem letzten
+Aufruf ausgegebenen Bytes.
+
+\subsubsection*{Globale Konsole und printf-Ersatz}
+\index{sprintln}
+Die globale Instanz \verb|SERIAL| (\verb|isio|) liegt in einem
+\verb|critical_section::Mutex|. \verb|serial::with(|\dots\verb|)| gibt
+exklusiven Zugriff, \verb|Printer| ist ein \verb|fmt::Write| darauf (z.B.\
+für \verb|state.write_to(&mut Printer, ...)|).
+
+\begin{listing}
+\begin{minted}{rust}
+serial::with(|s| {
+    s.set_tick(tick);              // ms seit Start
+    s.set_tx_notify(tx_notify);
+    s.set_mode(PrintMode::USE_UART | PrintMode::TIMESTAMP);
+});
+sprintln!("Hallo {}", 42);         // "0000001234: Hallo 42\r\n"
+\end{minted}
+\caption{Konsole einrichten und ausgeben}
+\label{serial_init}
+\end{listing}
+
+\subsubsection*{Hardware-Anbindung}
+{\sloppy
+\begin{description}
+\item[\texttt{tx\_take(\&mut buf)}] Kopiert die älteste wartende Zeile und
+  markiert sie als \glqq{}wird gesendet\grqq{}; liefert die Länge, 0 wenn
+  nichts wartet (\verb|serial_dma_tx_start|).
+\item[\texttt{tx\_done()} / \texttt{tx\_failed()}] Zeile gesendet bzw.\
+  fehlgeschlagen und verworfen (\verb|HAL_UART_TxCpltCallback|,
+  \verb|HAL_UART_ErrorCallback|).
+\item[\texttt{tx\_pending()} / \texttt{tx\_busy()}] Warten Zeilen bzw.\
+  wird gerade gesendet.
+\item[\texttt{rx\_event(data)}] Verarbeitet einen empfangenen Block, z.B.\
+  nach \glqq{}receive to idle\grqq{} (\verb|HAL_UARTEx_RxEventCallback|).
+\end{description}
+\par}
+
+\begin{listing}
+\begin{minted}{rust}
+#[embassy_executor::task]
+async fn serial_tx(mut tx: UartTx<'static, Async>) {
+    let mut buf = [0u8; TX_BUFFER_SIZE];
+    loop {
+        let n = serial::with(|s| s.tx_take(&mut buf));
+        if n == 0 { TX_SIGNAL.wait().await; continue; }
+        match tx.write(&buf[..n]).await {
+            Ok(()) => serial::with(|s| s.tx_done()),
+            Err(_) => serial::with(|s| s.tx_failed()),
+        }
+    }
+}
+#[embassy_executor::task]
+async fn serial_rx(mut rx: UartRx<'static, Async>) {
+    let mut buf = [0u8; RX_BUFFER_SIZE];
+    loop {
+        if let Ok(n) = rx.read_until_idle(&mut buf).await {
+            serial::with(|s| s.rx_event(&buf[..n]));
+        }
+    }
+}
+\end{minted}
+\caption{Anbindung mit embassy (DMA)}
+\label{serial_glue}
+\end{listing}
+
+\subsubsection*{Empfang und Terminal als Tastatur}
+Ohne Zeilenmodus ersetzt jeder Block die letzte Eingabe; mit
+\verb|set_line_mode(true)| werden Zeichen bis CR/LF gesammelt, Backspace und
+DEL löschen das letzte Zeichen (\verb|serial_rx_collect_line|). Die Eingabe
+wird in Kleinbuchstaben gewandelt. Ist sie eine Zahl $n$ und der State nicht
+\emph{dirty}, wird Taste $n$ weitergeschaltet (\verb|serial_apply_change|).
+
+\verb|scan()| gibt danach die Meldung aus und liefert das Label der Taste
+(\verb|serial_scan|):
+\begin{minted}{text}
+0000001644: Key applied: res=3, propagate=0, isio.state[3]=1
+\end{minted}
+\verb|input()| liefert die letzte Eingabe (z.B.\ ein Kommando wie
+\verb|"r"|), \verb|wait_for_number()| wertet sie wie \verb|strtol| aus
+(\verb|serial_waitForNumber|). \verb|reset()| setzt Puffer und State
+zurück.
+
+\subsubsection*{Unterschiede zu emLibC}
+\begin{itemize}
+\item Die UART-Ansteuerung ist nicht Teil der Bibliothek.
+\item USB (tinyUSB) wird nicht unterstützt.
+\item Zu lange Zeilen werden gekürzt und mit \verb|"?\r\n"| markiert.
+\item \verb|'\n'| wird beim Senden zu \verb|"\r\n"|.
+\item Ohne Zeilenmodus ersetzt jeder Block die letzte Eingabe (C: hängte an,
+  wertete aber ab Pufferanfang aus).
+\item \verb|byte_per_second()| liefert den Zähler (C: immer 0).
+\end{itemize}

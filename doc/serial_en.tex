@@ -1,0 +1,138 @@
+\subsection{serial}\label{serial}\index{serial}\index{SerialCore}
+The module \verb|serial| is the serial console. As in emLibC it has two
+tasks: it replaces \verb|printf| (macros \verb|sprint!| and
+\verb|sprintln!|) and it is a keyboard itself (section \ref{xpad}) that turns
+received numbers into key presses of a \verb|State|.
+
+\verb|SerialCore<POOL>| contains the complete logic of \verb|serial.c|
+without hardware. The UART binding (HAL, DMA, interrupts) is up to the user;
+it fetches finished lines and reports received data (see listing
+\ref{serial_glue}). So the module can be tested on the host and used with
+any HAL.
+
+\subsubsection*{Operating modes}
+\verb|PrintMode| is a bit mask with the same values as \verb|print_e|
+(listing \ref{print_mode}); set with \verb|set_mode()|.
+
+\begin{listing}
+\begin{minted}{rust}
+PrintMode::RAW                      // 0x001
+PrintMode::TIMESTAMP                // 0x002  "%010ld: " per line
+PrintMode::GAP_DETECT               // 0x004  " %x " running index
+PrintMode::ONE_SHOT                 // 0x008
+PrintMode::USE_UART                 // 0x010  otherwise nothing is sent
+PrintMode::USE_DMA_RX               // 0x020  informative
+PrintMode::USE_DMA_TX               // 0x040  informative
+PrintMode::USE_USB                  // 0x080  (not supported)
+PrintMode::MEASURE_BYTE_PER_SECONDS // 0x100  count only, do not send
+\end{minted}
+\caption{Output modes \texttt{PrintMode}}
+\label{print_mode}
+\end{listing}
+
+\subsubsection*{Output}
+\verb|SerialCore| implements \verb|fmt::Write|. Text is collected line by
+line as with newlib \verb|stdout|; every \verb|'\n'| ends a line
+(\verb|serial_formatOut|):
+\begin{enumerate}
+\item optionally prepend a time stamp (\verb|TIMESTAMP|, time source set with
+  \verb|set_tick(fn() -> u32)|) and a gap index (\verb|GAP_DETECT|, modulo
+  \verb|0x40|),
+\item convert \verb|'\n'| to \verb|"\r\n"|,
+\item cut to \verb|TX_BUFFER_SIZE| ($96$) bytes; cut lines end with
+  \verb|"?\r\n"| and increment \verb|overflow()|,
+\item put it into the ring pool (\verb|POOL_SIZE| $= 90$ lines); if it is
+  full the line is dropped and \verb|overflow()| incremented,
+\item call the function set with \verb|set_tx_notify(fn())|, e.g.\ to wake
+  up the transmit task.
+\end{enumerate}
+\verb|flush_line()| outputs a started line without line end (\verb|fflush|).
+\verb|byte_per_second()| returns the bytes output since the last call.
+
+\subsubsection*{Global console and printf replacement}
+\index{sprintln}
+The global instance \verb|SERIAL| (\verb|isio|) lives in a
+\verb|critical_section::Mutex|. \verb|serial::with(|\dots\verb|)| gives
+exclusive access, \verb|Printer| is a \verb|fmt::Write| onto it (e.g.\ for
+\verb|state.write_to(&mut Printer, ...)|).
+
+\begin{listing}
+\begin{minted}{rust}
+serial::with(|s| {
+    s.set_tick(tick);              // ms since start
+    s.set_tx_notify(tx_notify);
+    s.set_mode(PrintMode::USE_UART | PrintMode::TIMESTAMP);
+});
+sprintln!("Hello {}", 42);         // "0000001234: Hello 42\r\n"
+\end{minted}
+\caption{Setting up the console and printing}
+\label{serial_init}
+\end{listing}
+
+\subsubsection*{Hardware binding}
+\begin{description}
+\item[\texttt{tx\_take(\&mut buf)}] Copies the oldest waiting line and marks
+  it as ``being sent''; returns the length, 0 if nothing is waiting
+  (\verb|serial_dma_tx_start|).
+\item[\texttt{tx\_done()} / \texttt{tx\_failed()}] Line sent, or failed and
+  dropped (\verb|HAL_UART_TxCpltCallback|, \verb|HAL_UART_ErrorCallback|).
+\item[\texttt{tx\_pending()} / \texttt{tx\_busy()}] Lines waiting, or a line
+  is being sent.
+\item[\texttt{rx\_event(data)}] Processes a received block, e.g.\ after
+  ``receive to idle'' (\verb|HAL_UARTEx_RxEventCallback|).
+\end{description}
+
+\begin{listing}
+\begin{minted}{rust}
+#[embassy_executor::task]
+async fn serial_tx(mut tx: UartTx<'static, Async>) {
+    let mut buf = [0u8; TX_BUFFER_SIZE];
+    loop {
+        let n = serial::with(|s| s.tx_take(&mut buf));
+        if n == 0 { TX_SIGNAL.wait().await; continue; }
+        match tx.write(&buf[..n]).await {
+            Ok(()) => serial::with(|s| s.tx_done()),
+            Err(_) => serial::with(|s| s.tx_failed()),
+        }
+    }
+}
+#[embassy_executor::task]
+async fn serial_rx(mut rx: UartRx<'static, Async>) {
+    let mut buf = [0u8; RX_BUFFER_SIZE];
+    loop {
+        if let Ok(n) = rx.read_until_idle(&mut buf).await {
+            serial::with(|s| s.rx_event(&buf[..n]));
+        }
+    }
+}
+\end{minted}
+\caption{Binding with embassy (DMA)}
+\label{serial_glue}
+\end{listing}
+
+\subsubsection*{Receiving and the terminal as keyboard}
+Without line mode every block replaces the last input; with
+\verb|set_line_mode(true)| characters are collected until CR/LF, backspace
+and DEL delete the last character (\verb|serial_rx_collect_line|). The input
+is converted to lower case. If it is a number $n$ and the state is not
+\emph{dirty}, key $n$ is advanced (\verb|serial_apply_change|).
+
+\verb|scan()| then prints the message and returns the label of the key
+(\verb|serial_scan|):
+\begin{minted}{text}
+0000001644: Key applied: res=3, propagate=0, isio.state[3]=1
+\end{minted}
+\verb|input()| returns the last input (e.g.\ a command like \verb|"r"|),
+\verb|wait_for_number()| parses it like \verb|strtol|
+(\verb|serial_waitForNumber|). \verb|reset()| resets buffers and state.
+
+\subsubsection*{Differences to emLibC}
+\begin{itemize}
+\item The UART driver is not part of the library.
+\item USB (tinyUSB) is not supported.
+\item Lines that are too long are cut and marked with \verb|"?\r\n"|.
+\item \verb|'\n'| becomes \verb|"\r\n"| when sent.
+\item Without line mode every block replaces the last input (C appended but
+  evaluated from the start of the buffer).
+\item \verb|byte_per_second()| returns the counter (C: always 0).
+\end{itemize}

@@ -1,0 +1,52 @@
+\subsection{buffer\_pool}\label{buffer_pool}\index{BufferPool}
+A \verb|BufferPool<N, CNT>| owns \verb|CNT| buffers of \verb|N| bytes each.
+\verb|alloc()| hands out a free buffer and returns its index, which is used
+to access the buffer (\verb|pool[idx]|). A buffer is free again as soon as
+it is \verb|Ready|, i.e.\ completely read, discarded with \verb|clear| or
+returned with \verb|release|.
+
+The allocation strategy is the pool's \verb|BufferType|:
+\begin{itemize}
+\item \verb|Linear|: the first free buffer.
+\item \verb|Ring|: strictly round robin. If the next buffer is still in use
+  the pool is full; so the allocation order equals the consumption order --
+  ideal as a transmit queue (section \ref{serial}).
+\end{itemize}
+
+\begin{listing}
+\begin{minted}{rust}
+let mut pool: BufferPool<96, 4> =
+    BufferPool::new(BufferType::Linear, BufferType::Ring);
+let i = pool.alloc().ok_or(EmError::OutOfRange)?;
+pool[i].set(b"line\r\n")?;
+// ... send ...
+pool.release(i)?;
+\end{minted}
+\caption{Pool as transmit queue}
+\label{pool_example}
+\end{listing}
+
+\subsubsection*{Methods}
+\begin{description}
+\item[\texttt{new(line\_type, kind)}] New pool (\verb|const|).
+  \verb|line_type| is the layout of each buffer, \verb|kind| the allocation
+  strategy. $0 < \mathtt{CNT} \le 255$.
+\item[\texttt{alloc()}] Hand out a free buffer, empty it and mark it
+  \verb|Used|; \verb|None| if none is free (\verb|buffer_pool_get|).
+\item[\texttt{release(idx)}] Return a buffer, whether it still contains data
+  or not (\verb|buffer_pool_return|).
+\item[\texttt{next\_used(after)}] First used buffer after \verb|after| in
+  the ring; for a ring pool the oldest one (\verb|buffer_pool_next_used|).
+\item[\texttt{get} / \texttt{get\_mut} / \texttt{iter} / index] Access.
+\item[\texttt{free\_count()} / \texttt{is\_free(idx)} / \texttt{len()}]
+  Occupation.
+\item[\texttt{write\_to(w, title)}] Overview of all buffers
+  (\verb|buffer_pool_print|).
+\end{description}
+
+\subsubsection*{Differences to emLibC}
+\begin{itemize}
+\item No heap; the pool can live in a \verb|static|.
+\item Indices instead of pointers: a foreign buffer cannot be returned.
+\item \verb|write_to| prints all buffers (C: only the first one).
+\end{itemize}

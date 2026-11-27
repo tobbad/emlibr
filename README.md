@@ -18,9 +18,10 @@ Embedded-Rust-Utility-Bibliothek – Rust-Portierung von
 | `gpio`     | `_gpio.h`, `gpio_port.h` | `LedPin`, `LedPort`                       | ✅     |
 | `stateled` | `stateled.h`             | LED-Zeile zur Anzeige eines `State`       | ✅     |
 | `xpad`     | `xpad.h`, `keyboard.h`   | Tastenmatrix 4×4, 8-Tasten-Pad            | ✅     |
+| `cycle`    | `cycle.h`                | Zeitschlitz-Zyklus, Master/Slave-Sync     | ✅     |
 | `serial`   | `wire/serial.h`          | Konsole: `sprintln!`, Sende-Queue, RX     | ✅     |
 | `defaults` | Default-Pins             | `def_port!`, `default_xscan_dev!`, …      | ✅     |
-| …          | `cycle`, `_time`, `slip`, `packet`, `i2c`, `spi`, … |                | offen  |
+| …          | `_time`, `slip`, `packet`, `i2c`, `spi`, … |                | offen  |
 
 Das Binärformat von `State` (`State::to_bytes`, 36 Bytes) und dessen CRC sind
 kompatibel zu `state_t` aus emLibC.

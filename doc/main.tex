@@ -1,0 +1,48 @@
+%% emlibr -- Technische Dokumentation (deutsch)
+%% Aufbau wie die emLibC-Dokumentation (Overleaf Software Manual Template).
+%% Bauen: make de   (siehe Makefile)
+\documentclass{ol-softwaremanual}
+
+\usepackage[ngerman]{babel}
+\usepackage{graphicx}  % Bilder
+\usepackage{microtype} % Typografie
+\usepackage{minted}    % Code-Listings (braucht -shell-escape)
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{array}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\usepackage{natbib}    % für dinat
+\usepackage[export]{adjustbox}
+\setminted{style=friendly,fontsize=\footnotesize,breaklines=true}
+\graphicspath{{pic/}}
+
+\usepackage{hyperref}
+\usepackage[a4paper,top=4.2cm,bottom=4.2cm,left=3.5cm,right=3.5cm]{geometry}
+\usepackage{makeidx}
+\makeindex
+\setlength{\emergencystretch}{5em}
+\sloppy % lange \verb-Bezeichner sauber umbrechen
+
+\newcommand{\doclink}[2]{\href{#1}{#2}\footnote{\url{#1}}}
+\newcommand{\cs}[1]{\texttt{\textbackslash #1}}
+
+\title{emlibr: Technische Dokumentation}
+\version{0.1}
+\author{Baerospace}
+\softwarelogo{\includegraphics[width=6cm]{Baerospace_logo.png} \vspace{1cm}
+}
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\input{emlibr}
+\appendix
+\section*{Literatur}
+\addcontentsline{toc}{section}{Literatur}
+\listoflistings
+\bibliography{biblio/database}
+\bibliographystyle{dinat}
+\addcontentsline{toc}{section}{Index}
+\printindex
+\end{document}

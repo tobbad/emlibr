@@ -1,0 +1,63 @@
+\subsection{defaults}\label{defaults}\index{defaults}
+With the feature \verb|stm32l476rg| emlibr provides the default devices of
+emLibC for the STM32L476RG \cite{rm0351} based on embassy-stm32
+\cite{embassy}. As in C every device can be initialised with the default
+pins or with own pins (table \ref{tab_defaults}).
+
+\begin{table}[htb]
+\centering\small
+\begin{tabular}{ll}
+\toprule
+emLibC & emlibr \\
+\midrule
+\verb|stateled_init(..., NULL, ...)| & \verb|def_port!(p)| \\
+\verb|stateled_init(..., port, ...)| & \verb|led_port([pins...])| \\
+\verb|xpad_init(..., XSCAN, NULL)|   & \verb|default_xscan_dev!(p)| \\
+\verb|xpad_init(..., XSCAN, dev)|    & \verb|xscan_dev(columns, rows)| \\
+\verb|xpad_init(..., EIGHTKEY, NULL)| & \verb|default_eight_dev!(p)| \\
+\verb|xpad_init(..., EIGHTKEY, dev)| & \verb|eight_dev([pins...])| \\
+\bottomrule
+\end{tabular}
+\caption{Initialising the devices}
+\label{tab_defaults}
+\end{table}
+
+The macros take the pins out of the \verb|embassy_stm32::Peripherals|
+\verb|p|. A pin used twice is therefore a compile error
+(\verb|use of moved value|).
+
+\begin{listing}
+\begin{minted}{rust}
+let p = embassy_stm32::init(Default::default());
+let mut line = StateLed::new(emlibr::def_port!(p), 50, 1);
+let mut pad  = emlibr::default_xscan_dev!(p);
+// or with own pins:
+let mut b1 = emlibr::defaults::eight_dev([p.PC13.into()]);
+\end{minted}
+\caption{Default and own pins}
+\label{defaults_example}
+\end{listing}
+
+\subsubsection*{Default pins}
+\begin{center}\small
+\begin{tabular}{lL{7.5cm}}
+\toprule
+Device & Pins and configuration \\
+\midrule
+\verb|def_port| & PC8, PC6, PB15, PB14, PB13, PB12, PB2, PC14, PB5, PB6;
+  push-pull, speed low, active low, initially off \\
+\verb|default_xscan_dev| & columns PC1, PC2, PC3, PA0 (push-pull, initially
+  high); rows PA4, PA5, PC15, PC9 (input, pull-up) \\
+\verb|default_eight_dev| & PC1, PC2, PC3, PA0, PA4, PA5, PC15, PC9 (input,
+  pull-up) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The types \verb|DefPort|, \verb|XScanDev| and \verb|EightDev| name the
+default devices, \verb|Pin| any pin (\verb|Peri<'static, AnyPin>|, created
+with \verb|p.PXn.into()|).
+
+Caution on the Nucleo-L476RG \cite{um1724}: PA5 is the LED LD2 there, PC14
+and PC15 are connected to the LSE crystal by default (solder bridges
+SB48/SB49).

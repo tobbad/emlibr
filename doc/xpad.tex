@@ -1,0 +1,101 @@
+\subsection{xpad}\label{xpad}\index{Keyboard}\index{XScan}\index{EightKey}
+Das Modul \verb|xpad| enthält die Tastaturen mit Entprellung und das Trait
+\verb|Keyboard| (\verb|kybd_t|), das alle Eingabegeräte gemeinsam haben:
+\begin{itemize}
+\item \verb|XScan<O, I, S, Z>|: Matrix mit \verb|S| Spalten (Ausgänge) und
+  \verb|Z| Zeilen (Eingänge mit Pull-up), z.B.\ das 4$\times$4-Tastenfeld.
+\item \verb|EightKey<I, N>|: \verb|N| direkt gegen GND angeschlossene
+  Tasten.
+\item \verb|SerialCore|: das Terminal (Abschnitt \ref{serial}).
+\end{itemize}
+Wird ein Tastendruck stabil erkannt, wird die Taste im internen
+\verb|State| mit \verb|propagate| weitergeschaltet.
+
+\subsubsection*{Das Trait Keyboard}
+\begin{listing}
+\begin{minted}{rust}
+pub enum KeyboardType { XScan, EightKey, Terminal }
+
+pub trait Keyboard {
+    fn kind(&self) -> KeyboardType;
+    /// Label einer neu gedrückten Taste
+    fn scan<D: DelayNs>(&mut self, delay: &mut D)
+        -> EmResult<Option<u8>>;
+    fn state(&self) -> &State;
+    fn state_mut(&mut self) -> &mut State;
+    // mit Standard-Implementierung:
+    fn reset(&mut self);
+    fn state_into(&self, out: &mut State) -> EmResult;
+    fn set_state(&mut self, from: &State);
+    fn diff(&self, reference: &State, diff: &mut State)
+        -> EmResult<bool>;
+    fn add(&mut self, add: &State) -> EmResult<bool>;
+    fn is_dirty(&self) -> bool;
+    fn undirty(&mut self);
+}
+\end{minted}
+\caption{Trait \texttt{Keyboard}}
+\label{keyboard_trait}
+\end{listing}
+
+Ein Programm kann so alle Geräte gleich behandeln (Listing
+\ref{poll_example}): \verb|scan| periodisch aufrufen, bei
+\verb|is_dirty()| den neuen Zustand verarbeiten und mit \verb|undirty()|
+quittieren.
+
+\begin{listing}
+\begin{minted}{rust}
+fn poll<K: Keyboard, D: DelayNs>(kb: &mut K, d: &mut D) -> EmResult {
+    if let Some(lbl) = kb.scan(d)? {
+        let ks = kb.state().key_by_label(lbl)?;
+        sprintln!("Taste '{}' -> {:?}", lbl as char, ks);
+    }
+    if kb.is_dirty() {
+        kb.undirty();
+    }
+    Ok(())
+}
+\end{minted}
+\caption{Generische Abfrage einer Tastatur}
+\label{poll_example}
+\end{listing}
+
+\subsubsection*{Entprellung}
+Jede Taste hat einen \verb|Key|\index{Key} (\verb|mkey_t|).
+\verb|Key::update(pressed)| liefert \verb|Some(pressed)|, sobald nach
+einer Änderung mehr als \verb|STABLE_CNT| ($5$) gleiche Abtastungen gefolgt
+sind. Bei 10~ms Abtastperiode ergibt das rund 60~ms Entprellzeit.
+
+\subsubsection*{XScan}
+{\sloppy
+\begin{description}
+\item[\texttt{new(spalten, zeilen)} / \texttt{with\_labels(\dots, labels)}]
+  Matrix mit den Labels \verb|XSCAN_LABELS| (\verb|"123A456B789C0FED"|)
+  bzw.\ eigenen Labels; $S \cdot Z \le 16$.
+\item[\texttt{scan(delay)}] Zieht nacheinander jede Spalte auf low, wartet
+  \verb|SETTLE_TIME_US| (1000~$\mu$s, mit \verb|set_settle_time_us| änderbar)
+  und liest alle Zeilen; Taste $s + z \cdot S$
+  (\verb|xpad_spalten_scan|).
+\item[\texttt{is\_pressed(zeile, spalte)} / \texttt{release()}] Entprellter
+  Zustand, Pins zurückgeben.
+\end{description}
+\par}
+
+\subsubsection*{EightKey}
+{\sloppy
+\begin{description}
+\item[\texttt{new(pins)} / \texttt{with\_labels(pins, labels)}] Bis zu 16
+  Tasten mit den Labels \verb|EIGHT_LABELS| (\verb|"12345678"|).
+\item[\texttt{set\_active\_low(b)}] Gedrückt = low (Standard) oder high.
+\item[\texttt{is\_pressed(idx)} / \texttt{release()}] Wie oben.
+\end{description}
+\par}
+
+\subsubsection*{Unterschiede zu emLibC}
+\begin{itemize}
+\item Pins kommen als embedded-hal-Pins vom Anwender, kein globales Array.
+\item Der State wird beim \emph{Drücken} weitergeschaltet (in C mit
+  Pull-up-Eingängen faktisch beim Loslassen).
+\item \verb|scan| liefert das Label der neu gedrückten Taste (C: teils
+  Bitmaske, teils Index).
+\end{itemize}

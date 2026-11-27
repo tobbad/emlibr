@@ -1,0 +1,28 @@
+\subsection{Demo-Projekt}\label{demo}\index{Demo}
+Das Projekt \verb|stm32l476rgemlibrtest| bindet emlibr als Git-Submodul ein
+und zeigt alle Module auf dem Nucleo-L476RG. Es läuft mit dem
+embassy-Executor bei 80~MHz (HSI16 über die PLL).
+
+\begin{center}\small
+\begin{tabular}{L{3.2cm}L{5.2cm}L{3cm}}
+\toprule
+Gerät & Initialisierung & Feature \\
+\midrule
+Konsole USART2 (PA2/PA3) & \verb|Uart::new(...)|, Tasks & immer \\
+LED-Zeile & \verb|def_port!(p)| & \verb|ext-ledline| (Default) \\
+4$\times$4-Matrix & \verb|default_xscan_dev!(p)| & \verb|xscan| \\
+8 Tasten & \verb|default_eight_dev!(p)| & \verb|eightkey| \\
+Taster B1 (PC13) & \verb|eight_dev([PC13])| & immer \\
+LD2 (PA5) & \verb|LedPort| von Hand & ohne \verb|xscan|/\verb|eightkey| \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Die Konsole liegt am virtuellen COM-Port des ST-Link (115200~Bd, 8N1):
+\begin{minted}{bash}
+cargo run --release              # flashen mit probe-rs
+picocom -b 115200 /dev/ttyACM0   # Terminal
+\end{minted}
+Eine im Terminal eingegebene Zahl $n$ schaltet Taste $n$ des
+Terminal-States weiter; ohne Tastenfeld zeigt die LED-Zeile die Tasten
+0--9 des Terminals an, B1 wird auf LD2 angezeigt.
