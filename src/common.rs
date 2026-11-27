@@ -167,7 +167,11 @@ impl Default for CrcHistory {
 impl CrcHistory {
     /// Leere History (`const`, damit sie auch in einer `static` liegen kann).
     pub const fn new() -> Self {
-        Self { crc: [0; HISTORY_SIZE], used: 0, idx: 0 }
+        Self {
+            crc: [0; HISTORY_SIZE],
+            used: 0,
+            idx: 0,
+        }
     }
 
     /// Leert die History (`common_reset_crc_history`).
@@ -392,11 +396,7 @@ impl fmt::Write for SliceWriter<'_> {
         let n = s.len().min(free);
         self.buf[self.pos..self.pos + n].copy_from_slice(&s.as_bytes()[..n]);
         self.pos += n;
-        if n < s.len() {
-            Err(fmt::Error)
-        } else {
-            Ok(())
-        }
+        if n < s.len() { Err(fmt::Error) } else { Ok(()) }
     }
 }
 
@@ -625,7 +625,10 @@ mod tests {
     fn print_buffer_format() {
         let mut s = String::new();
         print_buffer(&mut s, b"Hello\x01", Some("Buf")).unwrap();
-        assert_eq!(s, "Buf size = 6\r\n0x0000: 48 65 6C 6C 6F 01        Hello.  \r\n");
+        assert_eq!(
+            s,
+            "Buf size = 6\r\n0x0000: 48 65 6C 6C 6F 01        Hello.  \r\n"
+        );
     }
 
     // --- modulo_sub ---

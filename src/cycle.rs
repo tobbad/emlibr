@@ -90,7 +90,8 @@ pub const CYCLE_SLAVE_KEEP_ALIVE_CYCLE_CNT: u8 = 3;
 /// Faktor für [`CYCLE_MASTER_LOOSE_CYCLE_CNT`] (`CYCLE_MASTER_LOOSE`).
 pub const CYCLE_MASTER_LOOSE: u16 = 8;
 /// Watchdog-Budget eines Masters in Rahmenzyklen (`CYCLE_MASTER_LOOSE_CYCLE_CNT`).
-pub const CYCLE_MASTER_LOOSE_CYCLE_CNT: u16 = CYCLE_MASTER_LOOSE * CYCLE_MASTER_KEEP_ALIVE_CYCLE_CNT as u16;
+pub const CYCLE_MASTER_LOOSE_CYCLE_CNT: u16 =
+    CYCLE_MASTER_LOOSE * CYCLE_MASTER_KEEP_ALIVE_CYCLE_CNT as u16;
 /// Watchdog-Budget eines Slaves in Rahmenzyklen (`CYCLE_SLAVE_LOOSE_CYCLE_CNT`):
 /// muss mehrere Keep-Alives des Masters überdauern.
 pub const CYCLE_SLAVE_LOOSE_CYCLE_CNT: u16 = 3 * CYCLE_MASTER_KEEP_ALIVE_CYCLE_CNT as u16;
@@ -565,7 +566,8 @@ impl Cycle {
             None => true,
             Some(slot) => {
                 self.act_slot() as i16 == slot as i16 - 1
-                    && ((CYCLE_SUB_SLOT_CNT - self.act_sub_slot()) as i16) < (self.tx_ss as i16).abs()
+                    && ((CYCLE_SUB_SLOT_CNT - self.act_sub_slot()) as i16)
+                        < (self.tx_ss as i16).abs()
             }
         }
     }
@@ -645,9 +647,23 @@ impl Cycle {
     /// Zeile mit `text` (auf [`CYCLE_POSITION`] Zeichen aufgefüllt bzw.
     /// gekürzt), der Position `"(c:%5d, %1x, %1x)"` und optional `extra`
     /// (`cycle_text_print` / `cycle_text_print_s`).
-    pub fn write_text<W: fmt::Write>(&self, w: &mut W, text: &str, extra: Option<&str>) -> fmt::Result {
-        let n = text.char_indices().nth(CYCLE_POSITION as usize).map_or(text.len(), |(i, _)| i);
-        write!(w, "{:<width$}{}", &text[..n], self, width = CYCLE_POSITION as usize)?;
+    pub fn write_text<W: fmt::Write>(
+        &self,
+        w: &mut W,
+        text: &str,
+        extra: Option<&str>,
+    ) -> fmt::Result {
+        let n = text
+            .char_indices()
+            .nth(CYCLE_POSITION as usize)
+            .map_or(text.len(), |(i, _)| i);
+        write!(
+            w,
+            "{:<width$}{}",
+            &text[..n],
+            self,
+            width = CYCLE_POSITION as usize
+        )?;
         if let Some(e) = extra {
             w.write_str(e)?;
         }
@@ -676,7 +692,13 @@ impl Cycle {
 /// Position als `"(c:%5d, %1x, %1x)"` (`cycle_string`).
 impl fmt::Display for Cycle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "(c:{:5}, {:x}, {:x})", self.cycle, self.act_slot(), self.act_sub_slot())
+        write!(
+            f,
+            "(c:{:5}, {:x}, {:x})",
+            self.cycle,
+            self.act_slot(),
+            self.act_sub_slot()
+        )
     }
 }
 
@@ -747,7 +769,10 @@ mod tests {
     #[test]
     fn init_state() {
         let c = new_cycle();
-        assert_eq!((c.psub_slot, c.s_slot, c.act_slot, c.sub_slot), (0, 0, 0, 0));
+        assert_eq!(
+            (c.psub_slot, c.s_slot, c.act_slot, c.sub_slot),
+            (0, 0, 0, 0)
+        );
         assert_eq!((c.master, c.slot, c.l_slot), (None, None, None));
         assert_eq!(c.role, DevRole::NotSet);
         assert_eq!(c.state(), SystemState::SyncReset);
@@ -822,7 +847,11 @@ mod tests {
         for tick in 0..(CYCLE_SLAVE_LOOSE_CYCLE_CNT as u32 + 1) * M as u32 {
             c.increment();
             assert!(c.sync_ok());
-            assert_eq!(c.sub_slot as u32, (exp(slave) as u32 + 1 + tick) % M as u32, "tick={tick}");
+            assert_eq!(
+                c.sub_slot as u32,
+                (exp(slave) as u32 + 1 + tick) % M as u32,
+                "tick={tick}"
+            );
             if !dropped && c.role == DevRole::NotSet {
                 dropped = true;
                 assert_eq!(c.cycle, CYCLE_SLAVE_LOOSE_CYCLE_CNT);
@@ -874,7 +903,10 @@ mod tests {
         assert_eq!((c.sub_slot, c.psub_slot, c.cycle), (0, exp(slot), 0));
         assert!(c.is_slave && !c.is_master);
         c.reset();
-        assert_eq!((c.psub_slot, c.sub_slot, c.s_slot, c.act_slot), (0, 0, 0, 0));
+        assert_eq!(
+            (c.psub_slot, c.sub_slot, c.s_slot, c.act_slot),
+            (0, 0, 0, 0)
+        );
         assert_eq!(c.slot, Some(slot as u8)); // eigener Slot überlebt reset
         assert_eq!(c.sync_state, SystemState::SynchronizeReady);
         assert_eq!(c.l_slot, None);
@@ -1086,7 +1118,12 @@ mod tests {
         c.write_text(&mut s, "Ready to send", None).unwrap();
         assert_eq!(s, "Ready to send         (c:   42, d, f)\r\n");
         s.clear();
-        c.write_text(&mut s, "ein sehr langer Text, der gekuerzt wird", Some(" x")).unwrap();
+        c.write_text(
+            &mut s,
+            "ein sehr langer Text, der gekuerzt wird",
+            Some(" x"),
+        )
+        .unwrap();
         assert_eq!(s, "ein sehr langer Text, (c:   42, d, f) x\r\n");
         s.clear();
         c.write_to(&mut s, Some("cycle")).unwrap();

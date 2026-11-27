@@ -20,7 +20,7 @@
 
 use core::fmt;
 
-use crate::common::{crc16, CrcHistory, EmError, EmResult, MAX_BUTTON_CNT, NL};
+use crate::common::{CrcHistory, EmError, EmResult, MAX_BUTTON_CNT, NL, crc16};
 
 /// Maximale Anzahl Tasten in einem [`State`].
 pub const MAX_STATE_CNT: usize = MAX_BUTTON_CNT;
@@ -325,7 +325,8 @@ impl State {
 
     /// Tasten im gültigen Bereich als `u32`, 2 Bit pro Taste (`state_get_u32`).
     pub fn get_u32(&self) -> u32 {
-        self.range().fold(0, |acc, i| acc | ((self.keys[i] as u32) << (2 * i)))
+        self.range()
+            .fold(0, |acc, i| acc | ((self.keys[i] as u32) << (2 * i)))
     }
 
     /// Setzt die Tasten aus einem `u32`, 2 Bit pro Taste (`state_set_u32`).
@@ -383,7 +384,10 @@ impl State {
     /// `true`, wenn die Tasten in beiden Bereichen gleich sind
     /// (`state_is_same`). Unterschiedliche `cnt` ergeben `false`.
     pub fn is_same(&self, other: &State) -> bool {
-        self.cnt == other.cnt && self.pairs(other).all(|(a, b)| self.keys[a] == other.keys[b])
+        self.cnt == other.cnt
+            && self
+                .pairs(other)
+                .all(|(a, b)| self.keys[a] == other.keys[b])
     }
 
     /// Schaltet jede Taste um den Wert der entsprechenden Taste in `add`
@@ -469,7 +473,14 @@ impl State {
         }
         let mut label = [0u8; MAX_STATE_CNT];
         label.copy_from_slice(&b[4 + MAX_STATE_CNT..]);
-        Ok(Self { first: b[0], cnt: b[1], dirty: b[2] != 0, id: b[3], keys, label })
+        Ok(Self {
+            first: b[0],
+            cnt: b[1],
+            dirty: b[2] != 0,
+            id: b[3],
+            keys,
+            label,
+        })
     }
 
     /// CRC16 über das Binärformat inkl. `dirty` und `id` (`state_crc`).
@@ -495,7 +506,12 @@ impl State {
 
     /// Ausgabe nach `w` (`state_print`). Mit `long` werden zusätzlich Titel,
     /// Bereich, Labels und das Dirty-Flag ausgegeben.
-    pub fn write_to<W: fmt::Write>(&self, w: &mut W, title: Option<&str>, long: bool) -> fmt::Result {
+    pub fn write_to<W: fmt::Write>(
+        &self,
+        w: &mut W,
+        title: Option<&str>,
+        long: bool,
+    ) -> fmt::Result {
         if long {
             if let Some(t) = title {
                 write!(w, "{}{}", t, NL)?;
@@ -539,7 +555,7 @@ impl fmt::Display for State {
 mod tests {
     use super::KeyState::*;
     use super::*;
-    use crate::common::{int2hchar, HISTORY_SIZE};
+    use crate::common::{HISTORY_SIZE, int2hchar};
     use std::string::String;
 
     // --- init / reset ---
@@ -710,8 +726,10 @@ mod tests {
         let mut s1 = State::new();
         let mut s2 = State::new();
         for i in 0..9 {
-            s1.set_key(i, KeyState::try_from((i / 3) as u8).unwrap()).unwrap();
-            s2.set_key(i, KeyState::try_from((i % 3) as u8).unwrap()).unwrap();
+            s1.set_key(i, KeyState::try_from((i / 3) as u8).unwrap())
+                .unwrap();
+            s2.set_key(i, KeyState::try_from((i % 3) as u8).unwrap())
+                .unwrap();
         }
         (s1, s2)
     }

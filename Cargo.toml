@@ -13,6 +13,7 @@ categories = ["embedded", "no-std"]
 [dependencies]
 embedded-hal = "1.0"
 critical-section = "1.2"
+embassy-usb = { version = "0.6", optional = true, default-features = false }
 cortex-m = { version = "0.7", optional = true }
 embassy-stm32 = { version = "0.6", optional = true, features = ["stm32l476rg"] }
 
@@ -28,3 +29,5 @@ stm32l4 = []
 # Default-Geräte aus emLibC (def_port, default_xscan_dev, default_eight_dev)
 # für den STM32L476RG mit embassy-stm32. Aktiviert auch `stm32l4` und `cortex-m`.
 stm32l476rg = ["dep:embassy-stm32", "stm32l4", "cortex-m"]
+# USB-Klassen für embassy-usb (Mass Storage), Ersatz für tinyUSB.
+usb = ["dep:embassy-usb"]

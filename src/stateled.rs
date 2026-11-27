@@ -349,9 +349,11 @@ mod tests {
     #[test]
     fn error_blinks_all() {
         let (m, mut led) = setup::<3>(2, 1);
-        led.show(&State::new(), SystemState::SynchronizeError).unwrap(); // cnt 1
+        led.show(&State::new(), SystemState::SynchronizeError)
+            .unwrap(); // cnt 1
         assert_eq!(levels(&m), [false; 3]);
-        led.show(&State::new(), SystemState::SynchronizeError).unwrap(); // cnt 0
+        led.show(&State::new(), SystemState::SynchronizeError)
+            .unwrap(); // cnt 0
         assert_eq!(levels(&m), [true; 3]);
         led.update(SystemState::SynchronizeError).unwrap(); // cnt 1
         led.update(SystemState::SynchronizeError).unwrap(); // cnt 0

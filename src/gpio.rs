@@ -24,7 +24,12 @@ impl<P: OutputPin> LedPin<P> {
     /// Neuer Pin. `inv`: Polarität invertiert, `def`: Startzustand
     /// (`GpioPinInit`). Der Startzustand wird sofort ausgegeben.
     pub fn new(pin: P, inv: bool, def: bool) -> EmResult<Self> {
-        let mut p = Self { pin, inv, def, on: def };
+        let mut p = Self {
+            pin,
+            inv,
+            def,
+            on: def,
+        };
         p.write(def)?;
         Ok(p)
     }
@@ -32,7 +37,9 @@ impl<P: OutputPin> LedPin<P> {
     /// Setzt den logischen Zustand (`GpioPinWrite`).
     pub fn write(&mut self, on: bool) -> EmResult {
         self.on = on;
-        self.pin.set_state(PinState::from(on ^ self.inv)).map_err(|_| EmError::Io)
+        self.pin
+            .set_state(PinState::from(on ^ self.inv))
+            .map_err(|_| EmError::Io)
     }
 
     /// Schaltet den logischen Zustand um (`GpioPinToggle`).
@@ -71,7 +78,10 @@ impl<P: OutputPin, const N: usize> LedPort<P, N> {
     /// Neuer Port mit allen Pins in der Maske (`GpioPortInit`).
     pub fn new(pins: [LedPin<P>; N]) -> Self {
         assert!(N <= 16, "LedPort unterstützt höchstens 16 Pins");
-        Self { pins, mask_size: N as u8 }
+        Self {
+            pins,
+            mask_size: N as u8,
+        }
     }
 
     /// Anzahl Pins.
@@ -102,7 +112,12 @@ impl<P: OutputPin, const N: usize> LedPort<P, N> {
 
     /// Schreibt die unteren Bits von `val` auf die Pins in der Maske (`GpioPortSet`).
     pub fn set(&mut self, val: u16) -> EmResult {
-        for (i, p) in self.pins.iter_mut().take(self.mask_size as usize).enumerate() {
+        for (i, p) in self
+            .pins
+            .iter_mut()
+            .take(self.mask_size as usize)
+            .enumerate()
+        {
             p.write(val & (1 << i) != 0)?;
         }
         Ok(())
@@ -110,7 +125,10 @@ impl<P: OutputPin, const N: usize> LedPort<P, N> {
 
     /// Logische Zustände aller Pins als Bitmaske.
     pub fn get(&self) -> u16 {
-        self.pins.iter().enumerate().fold(0, |acc, (i, p)| acc | ((p.is_on() as u16) << i))
+        self.pins
+            .iter()
+            .enumerate()
+            .fold(0, |acc, (i, p)| acc | ((p.is_on() as u16) << i))
     }
 
     /// Schaltet alle Pins um (`GpioPortToggle`).
@@ -216,7 +234,10 @@ mod tests {
         let mut port = LedPort::new(m.clone().map(|p| LedPin::new(p, false, false).unwrap()));
         assert_eq!(port.mask(), 0x000F);
         port.set(0b1010).unwrap();
-        assert_eq!(m.iter().map(MockPin::high).collect::<std::vec::Vec<_>>(), [false, true, false, true]);
+        assert_eq!(
+            m.iter().map(MockPin::high).collect::<std::vec::Vec<_>>(),
+            [false, true, false, true]
+        );
         assert_eq!(port.set_mask(0x0003), Ok(()));
         port.set(0b0101).unwrap();
         assert_eq!(port.get(), 0b1001); // Pins 2/3 unverändert

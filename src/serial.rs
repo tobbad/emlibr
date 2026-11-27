@@ -19,6 +19,11 @@
 //!   im internen [`State`] weiter (`serial_apply_change`); im Zeilenmodus
 //!   ([`set_line_mode`](SerialCore::set_line_mode)) erst bei CR/LF, mit
 //!   Backspace/DEL.
+//! * **USB** (`USE_USB`, `tud_cdc_write`): Jede Zeile geht zusätzlich in
+//!   einen Ringpuffer, den die USB-Anbindung (CDC-ACM, z.B. über
+//!   Modul `usb` mit embassy-usb) mit
+//!   [`usb_take`](SerialCore::usb_take) leert. Empfangene Daten werden wie bei
+//!   der UART an [`rx_event`](SerialCore::rx_event) übergeben.
 //! * **Tastatur** (`serial_dev`): [`SerialCore`] implementiert
 //!   [`Keyboard`]; [`scan`](SerialCore::scan) gibt die Meldung
 //!   `"Key applied: …"` aus dem Hauptprogramm aus.
@@ -35,7 +40,12 @@
 //!
 //! * Die UART-Ansteuerung (HAL, DMA, Interrupts) ist nicht Teil der
 //!   Bibliothek; siehe das Demo-Projekt für eine embassy-Anbindung.
-//! * `USB` (tinyUSB), die Zeitmessung (`_time`) und `cycle` fehlen noch.
+//! * Die Zeitmessung (`_time`) fehlt noch.
+//! * USB: statt `tud_cdc_write()` direkt im `_write` landen die Zeilen in
+//!   einem Ringpuffer ([`USB_TX_BUFFER_SIZE`]), den die USB-Anbindung mit
+//!   [`usb_take`](SerialCore::usb_take) leert. Was nicht hineinpasst oder
+//!   ohne verbundenes Terminal ausgegeben wird, zählt
+//!   [`usb_dropped`](SerialCore::usb_dropped) (`usb_drop_cnt`).
 //! * Zu lange Zeilen werden gekürzt und mit `"?\r\n"` abgeschlossen
 //!   (C: verworfen bzw. ohne Markierung abgeschnitten).
 //! * `"\n"` wird beim Senden zu `"\r\n"` (wie `NL` in emLibC), damit
@@ -64,6 +74,9 @@ pub const POOL_SIZE: usize = 90;
 pub const UART_TIMEOUT_MS: u32 = 100;
 /// Abschluss einer gekürzten Zeile (`TRUNCT_NL`).
 pub const TRUNCATE_NL: &[u8] = b"?\r\n";
+/// Grösse des USB-Sende-Ringpuffers in Bytes (ersetzt `CFG_TUD_CDC_TX_BUFSIZE`
+/// plus Wiederholschleife in `_write`).
+pub const USB_TX_BUFFER_SIZE: usize = 512;
 /// Der Gap-Index läuft modulo 0x40 (C: `% USE_DMA_TX`).
 const GAP_MOD: u8 = 0x40;
 
@@ -92,7 +105,7 @@ impl PrintMode {
     pub const USE_DMA_RX: Self = Self(0x20);
     /// Senden per DMA (`USE_DMA_TX`), informativ für die Hardware-Anbindung.
     pub const USE_DMA_TX: Self = Self(0x40);
-    /// Ausgabe über USB (`USE_USB`), noch nicht unterstützt.
+    /// Zusätzliche Ausgabe über USB-CDC (`USE_USB`), siehe [`SerialCore::usb_take`].
     pub const USE_USB: Self = Self(0x80);
     /// Nur Bytes zählen, nichts senden (`MEASURE_BYTE_PER_SECONDS`).
     pub const MEASURE_BYTE_PER_SECONDS: Self = Self(0x100);
@@ -174,6 +187,10 @@ pub struct SerialCore<const POOL: usize = POOL_SIZE> {
     mode: PrintMode,
     tick: fn() -> u32,
     on_tx: Option<fn()>,
+    on_usb_tx: Option<fn()>,
+    usb: Buffer<USB_TX_BUFFER_SIZE>,
+    usb_connected: bool,
+    usb_drop: u32,
     gap_idx: u8,
     line: Buffer<TX_BUFFER_SIZE>,
     line_truncated: bool,
@@ -202,6 +219,10 @@ impl<const POOL: usize> SerialCore<POOL> {
             mode,
             tick: no_tick,
             on_tx: None,
+            on_usb_tx: None,
+            usb: Buffer::new(BufferType::Ring),
+            usb_connected: false,
+            usb_drop: 0,
             gap_idx: 0,
             line: Buffer::new(BufferType::Linear),
             line_truncated: false,
@@ -296,7 +317,10 @@ impl<const POOL: usize> SerialCore<POOL> {
                 }
             }
         } else {
-            let keep = out.writeable().saturating_sub(TRUNCATE_NL.len()).min(content.len());
+            let keep = out
+                .writeable()
+                .saturating_sub(TRUNCATE_NL.len())
+                .min(content.len());
             if keep > 0 {
                 let _ = out.set(&content[..keep]);
             }
@@ -314,7 +338,13 @@ impl<const POOL: usize> SerialCore<POOL> {
             return;
         }
         self.tx_bytes = self.tx_bytes.wrapping_add(out.used() as u32);
-        if self.mode.contains(PrintMode::MEASURE_BYTE_PER_SECONDS) || !self.mode.contains(PrintMode::USE_UART) {
+        if self.mode.contains(PrintMode::MEASURE_BYTE_PER_SECONDS) {
+            return;
+        }
+        if self.mode.contains(PrintMode::USE_USB) {
+            self.usb_enqueue(out.contiguous());
+        }
+        if !self.mode.contains(PrintMode::USE_UART) {
             return;
         }
         match self.pool.alloc() {
@@ -328,6 +358,62 @@ impl<const POOL: usize> SerialCore<POOL> {
                 }
             }
         }
+    }
+
+    /// Zeile in den USB-Ringpuffer (`_write`, Zweig `USE_USB`).
+    fn usb_enqueue(&mut self, data: &[u8]) {
+        if !self.usb_connected {
+            self.usb_drop = self.usb_drop.wrapping_add(data.len() as u32);
+            return;
+        }
+        let n = data.len().min(self.usb.writeable());
+        if n > 0 {
+            let _ = self.usb.set(&data[..n]);
+            if let Some(notify) = self.on_usb_tx {
+                notify();
+            }
+        }
+        self.usb_drop = self.usb_drop.wrapping_add((data.len() - n) as u32);
+    }
+
+    // --- USB (Hardware-Anbindung) ---------------------------------------------
+
+    /// Wird aufgerufen, nachdem Daten in den USB-Ringpuffer gestellt wurden,
+    /// z.B. um den CDC-Sende-Task zu wecken.
+    pub fn set_usb_notify(&mut self, notify: fn()) {
+        self.on_usb_tx = Some(notify);
+    }
+
+    /// Meldet, ob ein Terminal an USB-CDC verbunden ist (`tud_cdc_connected`,
+    /// DTR gesetzt). Beim Trennen werden wartende Daten verworfen.
+    pub fn usb_set_connected(&mut self, connected: bool) {
+        if !connected && !self.usb.is_empty() {
+            self.usb_drop = self.usb_drop.wrapping_add(self.usb.used() as u32);
+            self.usb.clear();
+        }
+        self.usb_connected = connected;
+    }
+
+    /// `true`, wenn ein Terminal an USB-CDC verbunden ist.
+    pub const fn usb_connected(&self) -> bool {
+        self.usb_connected
+    }
+
+    /// Holt bis zu `out.len()` Bytes (z.B. ein 64-Byte-Paket) aus dem
+    /// USB-Ringpuffer; 0, wenn nichts wartet (`tud_cdc_write`).
+    pub fn usb_take(&mut self, out: &mut [u8]) -> usize {
+        self.usb.get(out)
+    }
+
+    /// `true`, wenn Daten für USB warten.
+    pub fn usb_pending(&self) -> bool {
+        !self.usb.is_empty()
+    }
+
+    /// Verworfene USB-Bytes: kein Terminal verbunden oder Ringpuffer voll
+    /// (`usb_drop_cnt`).
+    pub const fn usb_dropped(&self) -> u32 {
+        self.usb_drop
     }
 
     // --- Senden (Hardware-Anbindung) ------------------------------------------
@@ -349,7 +435,10 @@ impl<const POOL: usize> SerialCore<POOL> {
     pub fn tx_take(&mut self, out: &mut [u8]) -> usize {
         let idx = match self.sending {
             Some(i) => i,
-            None => match (0..POOL).map(|k| (self.send_idx + k) % POOL).find(|&i| self.pool[i].is_used()) {
+            None => match (0..POOL)
+                .map(|k| (self.send_idx + k) % POOL)
+                .find(|&i| self.pool[i].is_used())
+            {
                 Some(i) => i,
                 None => return 0,
             },
@@ -439,7 +528,11 @@ impl<const POOL: usize> SerialCore<POOL> {
         if !self.state.is_dirty() {
             let ok = self.state.propagate(idx as usize).is_ok();
             let value = self.state.key(idx as usize).unwrap_or_default();
-            self.pending = Some(KeyApplied { idx: idx as u8, ok, value });
+            self.pending = Some(KeyApplied {
+                idx: idx as u8,
+                ok,
+                value,
+            });
         }
     }
 
@@ -487,7 +580,11 @@ impl<const POOL: usize> SerialCore<POOL> {
             k.idx,
             k.value as u8
         );
-        if k.ok { self.state.label(k.idx as usize) } else { None }
+        if k.ok {
+            self.state.label(k.idx as usize)
+        } else {
+            None
+        }
     }
 
     /// Setzt Ein-/Ausgabepuffer und State zurück (`serial_reset`).
@@ -538,7 +635,8 @@ impl<const POOL: usize> Keyboard for SerialCore<POOL> {
 pub type Serial = SerialCore<POOL_SIZE>;
 
 /// Globale Konsole (`isio`), geschützt durch eine Critical Section.
-pub static SERIAL: Mutex<RefCell<Serial>> = Mutex::new(RefCell::new(Serial::new(PrintMode::USE_UART)));
+pub static SERIAL: Mutex<RefCell<Serial>> =
+    Mutex::new(RefCell::new(Serial::new(PrintMode::USE_UART)));
 
 /// Führt `f` mit exklusivem Zugriff auf [`SERIAL`] aus.
 pub fn with<R>(f: impl FnOnce(&mut Serial) -> R) -> R {
@@ -622,7 +720,10 @@ mod tests {
         s.set_tick(tick);
         writeln!(s, "a").unwrap();
         writeln!(s, "b").unwrap();
-        assert_eq!(drain(&mut s), ["0000001234:  0 a\r\n", "0000001234:  1 b\r\n"]);
+        assert_eq!(
+            drain(&mut s),
+            ["0000001234:  0 a\r\n", "0000001234:  1 b\r\n"]
+        );
     }
 
     #[test]
@@ -697,7 +798,10 @@ mod tests {
         assert_eq!(s.wait_for_number(), Some(3));
         assert_eq!(s.scan(), Some(b'3'));
         assert_eq!(s.state().key(3), Ok(KeyState::Blinking));
-        assert_eq!(drain(&mut s), ["Key applied: res=3, propagate=0, isio.state[3]=1\r\n"]);
+        assert_eq!(
+            drain(&mut s),
+            ["Key applied: res=3, propagate=0, isio.state[3]=1\r\n"]
+        );
         // dirty → keine weitere Übernahme, bis undirty
         s.rx_event(b"3");
         assert_eq!(s.scan(), None);
@@ -731,6 +835,43 @@ mod tests {
         assert_eq!(s.scan(), Some(b'C'));
         s.rx_event(b"\r\n"); // leere Zeile ändert nichts
         assert_eq!(s.input(), b"12");
+    }
+
+    #[test]
+    fn usb_output_alongside_uart() {
+        let mut s = Core::new(PrintMode::USE_UART | PrintMode::USE_USB);
+        writeln!(s, "ohne Terminal").unwrap();
+        assert_eq!(s.usb_dropped(), 15); // nicht verbunden: verworfen wie in C
+        assert!(!s.usb_pending());
+        s.usb_set_connected(true);
+        writeln!(s, "Hallo USB").unwrap();
+        let mut pkt = [0u8; 4];
+        let mut got = Vec::new();
+        loop {
+            let n = s.usb_take(&mut pkt);
+            if n == 0 {
+                break;
+            }
+            got.extend_from_slice(&pkt[..n]);
+        }
+        assert_eq!(got, b"Hallo USB\r\n");
+        // die UART bekommt beide Zeilen
+        assert_eq!(drain(&mut s), ["ohne Terminal\r\n", "Hallo USB\r\n"]);
+    }
+
+    #[test]
+    fn usb_only_and_overflow() {
+        let mut s = Core::new(PrintMode::USE_USB);
+        s.usb_set_connected(true);
+        let line = "x".repeat(90);
+        for _ in 0..6 {
+            writeln!(s, "{line}").unwrap(); // 6 x 92 Bytes > 512
+        }
+        assert!(!s.tx_pending()); // keine UART
+        assert_eq!(s.usb_dropped(), 6 * 92 - USB_TX_BUFFER_SIZE as u32);
+        s.usb_set_connected(false); // Trennen verwirft den Rest
+        assert!(!s.usb_pending());
+        assert_eq!(s.usb_dropped(), 6 * 92);
     }
 
     #[test]

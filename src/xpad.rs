@@ -51,7 +51,13 @@ pub struct Key {
 impl Key {
     /// Nicht gedrückte, stabile Taste.
     pub const fn new() -> Self {
-        Self { last: false, current: false, unstable: false, cnt: 0, stable: false }
+        Self {
+            last: false,
+            current: false,
+            unstable: false,
+            cnt: 0,
+            stable: false,
+        }
     }
 
     /// Verarbeitet eine Abtastung (`xpad_update_key`).
@@ -169,7 +175,11 @@ impl Keys {
         let mut state = State::new();
         state.set_labels(labels);
         state.set_range(0, cnt as u8)?;
-        Ok(Self { keys: [Key::new(); MAX_BUTTON_CNT], state, active_low: true })
+        Ok(Self {
+            keys: [Key::new(); MAX_BUTTON_CNT],
+            state,
+            active_low: true,
+        })
     }
 
     /// Verarbeitet den Pegel der Taste `idx` und liefert bei einem neuen
@@ -208,14 +218,23 @@ impl<O: OutputPin, I: InputPin, const S: usize, const Z: usize> XScan<O, I, S, Z
     }
 
     /// Wie [`new`](Self::new), aber mit eigenen Labels.
-    pub fn with_labels(mut spalten: [O; S], zeilen: [I; Z], labels: &[u8; MAX_STATE_CNT]) -> EmResult<Self> {
+    pub fn with_labels(
+        mut spalten: [O; S],
+        zeilen: [I; Z],
+        labels: &[u8; MAX_STATE_CNT],
+    ) -> EmResult<Self> {
         if S * Z > MAX_STATE_CNT {
             return Err(EmError::OutOfRange);
         }
         for s in spalten.iter_mut() {
             s.set_high().map_err(|_| EmError::Io)?;
         }
-        Ok(Self { spalten, zeilen, keys: Keys::new(labels, S * Z)?, settle_us: SETTLE_TIME_US })
+        Ok(Self {
+            spalten,
+            zeilen,
+            keys: Keys::new(labels, S * Z)?,
+            settle_us: SETTLE_TIME_US,
+        })
     }
 
     /// Setzt die Einschwingzeit pro Spalte.
@@ -225,7 +244,10 @@ impl<O: OutputPin, I: InputPin, const S: usize, const Z: usize> XScan<O, I, S, Z
 
     /// Entprellter Zustand der Taste in `zeile`/`spalte`.
     pub fn is_pressed(&self, zeile: usize, spalte: usize) -> bool {
-        self.keys.keys.get(spalte + zeile * S).is_some_and(Key::is_pressed)
+        self.keys
+            .keys
+            .get(spalte + zeile * S)
+            .is_some_and(Key::is_pressed)
     }
 
     /// Gibt die Pins zurück.
@@ -286,7 +308,10 @@ impl<I: InputPin, const N: usize> EightKey<I, N> {
         if N > MAX_STATE_CNT {
             return Err(EmError::OutOfRange);
         }
-        Ok(Self { pins, keys: Keys::new(labels, N)? })
+        Ok(Self {
+            pins,
+            keys: Keys::new(labels, N)?,
+        })
     }
 
     /// Legt fest, ob eine gedrückte Taste low (Standard) oder high liefert.
@@ -406,7 +431,8 @@ mod tests {
     }
     impl InputPin for RowPin {
         fn is_high(&mut self) -> Result<bool, Infallible> {
-            let low = (0..4).any(|s| !self.cols[s].high() && self.pressed.get() & (1 << (s + 4 * self.z)) != 0);
+            let low = (0..4)
+                .any(|s| !self.cols[s].high() && self.pressed.get() & (1 << (s + 4 * self.z)) != 0);
             Ok(!low)
         }
         fn is_low(&mut self) -> Result<bool, Infallible> {
@@ -418,7 +444,11 @@ mod tests {
     fn xscan_matrix() {
         let cols = pins::<4>();
         let pressed = Rc::new(Cell::new(0u16));
-        let rows: [RowPin; 4] = core::array::from_fn(|z| RowPin { z, cols: cols.clone(), pressed: pressed.clone() });
+        let rows: [RowPin; 4] = core::array::from_fn(|z| RowPin {
+            z,
+            cols: cols.clone(),
+            pressed: pressed.clone(),
+        });
         let mut kb = XScan::new(cols.clone(), rows).unwrap();
         assert!(cols.iter().all(MockPin::high));
 

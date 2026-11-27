@@ -49,9 +49,12 @@ pub mod cycle;
 #[cfg(feature = "stm32l476rg")]
 pub mod defaults;
 pub mod gpio;
+pub mod msc;
 pub mod serial;
 pub mod state;
 pub mod stateled;
+#[cfg(feature = "usb")]
+pub mod usb;
 pub mod xpad;
 
 pub use common::{EmError, EmResult};
