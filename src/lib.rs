@@ -23,6 +23,7 @@
 //! |-------------|---------------------------------------------------------|
 //! | `cortex-m`  | `common::in_interrupt`                                  |
 //! | `stm32l4`   | `common::board_get_unique_id` (liest `UID_BASE`)        |
+//! | `stm32l476rg` | `defaults`: Default-Pins aus emLibC mit embassy-stm32 |
 //!
 //! ## Unterschiede zu emLibC
 //!
@@ -42,6 +43,8 @@ extern crate std;
 pub mod buffer;
 pub mod buffer_pool;
 pub mod common;
+#[cfg(feature = "stm32l476rg")]
+pub mod defaults;
 pub mod gpio;
 pub mod state;
 pub mod stateled;
