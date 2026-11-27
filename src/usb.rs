@@ -22,7 +22,7 @@ use embassy_usb::control::{InResponse, OutResponse, Recipient, Request, RequestT
 use embassy_usb::driver::{Driver, Endpoint, EndpointError, EndpointIn, EndpointOut};
 use embassy_usb::types::InterfaceNumber;
 
-use crate::msc::{BLOCK_SIZE, Block, BlockDevice, Cbw, CswStatus, DataPhase, Scsi, csw};
+use crate::msc::{AsyncBlockDevice, BLOCK_SIZE, Block, Cbw, CswStatus, DataPhase, Scsi, csw};
 
 /// Interface-Klasse Mass Storage.
 pub const USB_CLASS_MSC: u8 = 0x08;
@@ -140,7 +140,7 @@ impl<'d, D: Driver<'d>> MscClass<'d, D> {
     }
 
     /// Bearbeitet ein Kommando: CBW → Datenphase → CSW.
-    async fn transaction<B: BlockDevice>(
+    async fn transaction<B: AsyncBlockDevice>(
         &mut self,
         scsi: &mut Scsi<B>,
     ) -> Result<(), EndpointError> {
@@ -170,7 +170,7 @@ impl<'d, D: Driver<'d>> MscClass<'d, D> {
                         status = CswStatus::PhaseError;
                         break;
                     }
-                    if scsi.read(lba + i, &mut blk).is_err() {
+                    if scsi.read(lba + i, &mut blk).await.is_err() {
                         blk.fill(0);
                         status = CswStatus::Failed;
                     }
@@ -185,7 +185,7 @@ impl<'d, D: Driver<'d>> MscClass<'d, D> {
                         break;
                     }
                     self.read_block(&mut blk).await?;
-                    if scsi.write(lba + i, &blk).is_err() {
+                    if scsi.write(lba + i, &blk).await.is_err() {
                         status = CswStatus::Failed;
                     }
                     done += BLOCK_SIZE;
@@ -215,7 +215,7 @@ impl<'d, D: Driver<'d>> MscClass<'d, D> {
     }
 
     /// Bedient das Laufwerk, solange das Gerät läuft (`tud_task` für MSC).
-    pub async fn run<B: BlockDevice>(&mut self, scsi: &mut Scsi<B>) -> ! {
+    pub async fn run<B: AsyncBlockDevice>(&mut self, scsi: &mut Scsi<B>) -> ! {
         loop {
             self.ep_out.wait_enabled().await;
             while self.transaction(scsi).await.is_ok() {}
