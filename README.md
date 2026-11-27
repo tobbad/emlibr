@@ -18,7 +18,9 @@ Embedded-Rust-Utility-Bibliothek – Rust-Portierung von
 | `gpio`     | `_gpio.h`, `gpio_port.h` | `LedPin`, `LedPort`                       | ✅     |
 | `stateled` | `stateled.h`             | LED-Zeile zur Anzeige eines `State`       | ✅     |
 | `xpad`     | `xpad.h`, `keyboard.h`   | Tastenmatrix 4×4, 8-Tasten-Pad            | ✅     |
-| …          | `cycle`, `slip`, `packet`, `serial`, … |                             | offen  |
+| `serial`   | `wire/serial.h`          | Konsole: `sprintln!`, Sende-Queue, RX     | ✅     |
+| `defaults` | Default-Pins             | `def_port!`, `default_xscan_dev!`, …      | ✅     |
+| …          | `cycle`, `_time`, `slip`, `packet`, `i2c`, `spi`, … |                | offen  |
 
 Das Binärformat von `State` (`State::to_bytes`, 36 Bytes) und dessen CRC sind
 kompatibel zu `state_t` aus emLibC.
@@ -29,6 +31,7 @@ kompatibel zu `state_t` aus emLibC.
 |------------|------------------------------------------------------|
 | `cortex-m` | `common::in_interrupt()`                             |
 | `stm32l4`  | `common::board_get_unique_id()` (liest `UID_BASE`)   |
+| `stm32l476rg` | `defaults`: Default-Geräte aus emLibC (embassy-stm32) |
 
 ## Verwendung
 
