@@ -10,8 +10,9 @@
 //!   voll, wird die Zeile verworfen und [`overflow`](SerialCore::overflow)
 //!   erhöht.
 //! * **Senden** (`serial_dma_tx_start` / `HAL_UART_TxCpltCallback`): Die
-//!   Hardware-Anbindung holt mit [`tx_take`](SerialCore::tx_take) die
-//!   älteste Zeile, sendet sie (z.B. per DMA) und meldet
+//!   Hardware-Anbindung holt mit [`tx_take`](SerialCore::tx_take) alle
+//!   wartenden Zeilen am Stück (soweit sie in ihren Puffer passen), sendet
+//!   sie in einem Transfer (z.B. per DMA) und meldet
 //!   [`tx_done`](SerialCore::tx_done) bzw. [`tx_failed`](SerialCore::tx_failed).
 //! * **Empfang** (`HAL_UARTEx_RxEventCallback`): Die Hardware-Anbindung
 //!   übergibt jeden empfangenen Block (z.B. "receive to idle") an
@@ -196,7 +197,8 @@ pub struct SerialCore<const POOL: usize = POOL_SIZE> {
     line_truncated: bool,
     pool: BufferPool<TX_BUFFER_SIZE, POOL>,
     send_idx: usize,
-    sending: Option<usize>,
+    /// Anzahl Zeilen ab `send_idx`, die gerade gesendet werden.
+    sending: usize,
     collect: Buffer<RX_BUFFER_SIZE>,
     input: Buffer<RX_BUFFER_SIZE>,
     line_mode: bool,
@@ -228,7 +230,7 @@ impl<const POOL: usize> SerialCore<POOL> {
             line_truncated: false,
             pool: BufferPool::new(BufferType::Linear, BufferType::Ring),
             send_idx: 0,
-            sending: None,
+            sending: 0,
             collect: Buffer::new(BufferType::Linear),
             input: Buffer::new(BufferType::Linear),
             line_mode: false,
@@ -423,48 +425,69 @@ impl<const POOL: usize> SerialCore<POOL> {
         self.pool.free_count() < POOL
     }
 
-    /// `true`, wenn gerade eine Zeile gesendet wird (`isio.cbuffer != NULL`).
+    /// `true`, wenn gerade Zeilen gesendet werden (`isio.cbuffer != NULL`).
     pub const fn tx_busy(&self) -> bool {
-        self.sending.is_some()
+        self.sending > 0
     }
 
-    /// Kopiert die älteste wartende Zeile nach `out` und markiert sie als
-    /// "wird gesendet" (`serial_dma_tx_start`). Liefert die Länge, 0 wenn
-    /// nichts zu senden ist. Danach [`tx_done`](Self::tx_done) oder
+    /// Kopiert die ältesten wartenden Zeilen am Stück nach `out`, so viele
+    /// hineinpassen, und markiert sie als "wird gesendet"
+    /// (`serial_dma_tx_start`). Liefert die Länge, 0 wenn nichts zu senden
+    /// ist. Danach [`tx_done`](Self::tx_done) oder
     /// [`tx_failed`](Self::tx_failed) aufrufen.
+    ///
+    /// Ein erneuter Aufruf vor `tx_done` liefert denselben Block. Ist
+    /// schon die erste Zeile länger als `out`, wird sie gekürzt geliefert.
     pub fn tx_take(&mut self, out: &mut [u8]) -> usize {
-        let idx = match self.sending {
-            Some(i) => i,
-            None => match (0..POOL)
+        if self.sending == 0 {
+            // Älteste Zeile suchen; der Pool ist ein Ring, die folgenden
+            // Zeilen liegen dahinter.
+            match (0..POOL)
                 .map(|k| (self.send_idx + k) % POOL)
                 .find(|&i| self.pool[i].is_used())
             {
-                Some(i) => i,
+                Some(i) => self.send_idx = i,
                 None => return 0,
-            },
-        };
-        self.sending = Some(idx);
-        let data = self.pool[idx].contiguous();
-        let n = data.len().min(out.len());
-        out[..n].copy_from_slice(&data[..n]);
+            }
+        }
+        let limit = if self.sending == 0 { POOL } else { self.sending };
+        let (mut n, mut cnt) = (0, 0);
+        while cnt < limit {
+            let i = (self.send_idx + cnt) % POOL;
+            if !self.pool[i].is_used() {
+                break;
+            }
+            let data = self.pool[i].contiguous();
+            if n + data.len() > out.len() {
+                if cnt == 0 {
+                    n = out.len();
+                    out.copy_from_slice(&data[..n]);
+                    cnt = 1;
+                }
+                break;
+            }
+            out[n..n + data.len()].copy_from_slice(data);
+            n += data.len();
+            cnt += 1;
+        }
+        self.sending = cnt;
         n
     }
 
-    /// Die mit [`tx_take`](Self::tx_take) geholte Zeile ist gesendet
+    /// Die mit [`tx_take`](Self::tx_take) geholten Zeilen sind gesendet
     /// (`HAL_UART_TxCpltCallback` / `serial_tx_done`).
     pub fn tx_done(&mut self) {
-        if let Some(i) = self.sending.take() {
-            let _ = self.pool.release(i);
-            self.send_idx = (i + 1) % POOL;
+        for k in 0..self.sending {
+            let _ = self.pool.release((self.send_idx + k) % POOL);
         }
+        self.send_idx = (self.send_idx + self.sending) % POOL;
+        self.sending = 0;
     }
 
-    /// Senden der geholten Zeile ist fehlgeschlagen; sie wird verworfen
-    /// (`HAL_UART_ErrorCallback`).
+    /// Senden der geholten Zeilen ist fehlgeschlagen; sie werden verworfen
+    /// und als Überlauf gezählt (`HAL_UART_ErrorCallback`).
     pub fn tx_failed(&mut self) {
-        if self.sending.is_some() {
-            self.overflow += 1;
-        }
+        self.overflow += self.sending as u32;
         self.tx_done();
     }
 
@@ -690,16 +713,18 @@ mod tests {
         1234
     }
 
-    /// Holt alle wartenden Zeilen wie der Sende-Task.
+    /// Holt alle wartenden Zeilen wie der Sende-Task und trennt die Blöcke
+    /// wieder in Zeilen.
     fn drain(s: &mut Core) -> Vec<String> {
         let mut lines = Vec::new();
-        let mut buf = [0u8; TX_BUFFER_SIZE];
+        let mut buf = [0u8; 4 * TX_BUFFER_SIZE];
         loop {
             let n = s.tx_take(&mut buf);
             if n == 0 {
                 break;
             }
-            lines.push(String::from_utf8_lossy(&buf[..n]).into_owned());
+            let text = String::from_utf8_lossy(&buf[..n]).into_owned();
+            lines.extend(text.split_inclusive("\r\n").map(String::from));
             s.tx_done();
         }
         lines
@@ -769,7 +794,8 @@ mod tests {
         let mut s = Core::new(PrintMode::USE_UART);
         writeln!(s, "a").unwrap();
         writeln!(s, "b").unwrap();
-        let mut buf = [0u8; TX_BUFFER_SIZE];
+        // Puffer für genau eine Zeile: Zeilen einzeln
+        let mut buf = [0u8; 3];
         assert_eq!(s.tx_take(&mut buf), 3);
         assert!(s.tx_busy());
         assert_eq!(s.tx_take(&mut buf), 3); // gleiche Zeile, solange nicht fertig
@@ -777,6 +803,37 @@ mod tests {
         s.tx_failed();
         assert_eq!(s.overflow(), 1);
         assert_eq!(drain(&mut s), ["b\r\n"]);
+        assert!(!s.tx_pending());
+    }
+
+    #[test]
+    fn tx_takes_all_lines_at_once() {
+        let mut s = Core::new(PrintMode::USE_UART);
+        writeln!(s, "a").unwrap();
+        writeln!(s, "b").unwrap();
+        writeln!(s, "c").unwrap();
+        let mut buf = [0u8; TX_BUFFER_SIZE];
+        assert_eq!(s.tx_take(&mut buf), 9);
+        assert_eq!(&buf[..9], b"a\r\nb\r\nc\r\n");
+        // Neue Zeile während des Sendens: derselbe Block, die neue folgt danach
+        writeln!(s, "d").unwrap();
+        assert_eq!(s.tx_take(&mut buf), 9);
+        s.tx_done();
+        assert_eq!(s.tx_take(&mut buf), 3);
+        assert_eq!(&buf[..3], b"d\r\n");
+        s.tx_failed();
+        assert_eq!(s.overflow(), 1);
+        assert!(!s.tx_pending());
+
+        // Nur so viele Zeilen wie in den Puffer passen
+        for _ in 0..3 {
+            writeln!(s, "x").unwrap();
+        }
+        let mut small = [0u8; 7];
+        assert_eq!(s.tx_take(&mut small), 6);
+        s.tx_done();
+        assert_eq!(s.tx_take(&mut small), 3);
+        s.tx_done();
         assert!(!s.tx_pending());
     }
 
@@ -887,10 +944,7 @@ mod tests {
         crate::sprintln!();
         let mut buf = [0u8; TX_BUFFER_SIZE];
         let n = with(|s| s.tx_take(&mut buf));
-        assert_eq!(&buf[..n], b"Wert 7\r\n");
-        with(|s| s.tx_done());
-        let n = with(|s| s.tx_take(&mut buf));
-        assert_eq!(&buf[..n], b"a\r\n");
+        assert_eq!(&buf[..n], b"Wert 7\r\na\r\n");
         with(|s| s.tx_done());
     }
 }
